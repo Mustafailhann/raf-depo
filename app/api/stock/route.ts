@@ -1,3 +1,5 @@
+import { env } from "cloudflare:workers";
+import { productImageKey, jpegBytes } from "@/db/photos";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { getDb } from "@/db";
 import { movements as log } from "@/db/schema";
@@ -46,6 +48,8 @@ const requestSchema = z.object({
     .min(1)
     .max(batchLimit),
   kind: z.enum(["in", "out", "edit"]),
+  productName: z.string().transform(tidy).pipe(z.string().max(160)).optional(),
+  photo: z.string().max(500000).optional(),
   brand: label(80),
   model: label(120),
   shelf: z.string().transform(tidy).pipe(z.string().max(60)),
@@ -103,29 +107,53 @@ export async function POST(req: Request) {
     } else if (!last || last.kind === "out")
       return failure("Barkod stokta bulunamadı.", 409);
   }
-  const time = Date.now();
-  const statements = items.map(({ code, version }) => {
-    const old = previous.get(code);
-    return db
-      .insert(log)
-      .values({
-        owner,
-        code,
-        kind,
-        time,
-        version: version + 1,
-        brand: old && kind !== "edit" ? old.brand : brand,
-        model: old && kind !== "edit" ? old.model : model,
-        shelf: old && kind === "out" ? old.shelf : shelf,
+  const { photo, productName } = result.data;
+  if (kind === "out" && (photo !== undefined || productName !== undefined))
+    return failure("Çıkışta ürün bilgisi değiştirilemez.");
+  let photoId: string | null = null;
+  if (photo) {
+    const bytes = jpegBytes(photo);
+    if (!bytes)
+      return failure("Ürün görseli geçersiz. Fotoğrafı tekrar seçin.");
+    if (!env.BUCKET) return failure("Görsel deposuna erişilemedi.", 503);
+    photoId = crypto.randomUUID();
+    try {
+      await env.BUCKET.put(productImageKey(owner, photoId), bytes, {
+        httpMetadata: { contentType: "image/jpeg" },
       });
+    } catch {
+      return failure("Görsel kaydedilemedi. Tekrar deneyin.", 503);
+    }
+  }
+  const time = Date.now();
+  const statements = items.map(({ code, version }, i) => {
+    const old = previous.get(code);
+    return db.insert(log).values({
+      owner,
+      code,
+      kind,
+      time,
+      version: version + 1,
+      ...(i === 0 ? { productName: productName ?? null, photoId } : {}),
+      brand: old && kind !== "edit" ? old.brand : brand,
+      model: old && kind !== "edit" ? old.model : model,
+      shelf: old && kind === "out" ? old.shelf : shelf,
+    });
   });
   try {
     // D1 batches are transactional. A stale version rolls back the entire batch.
     await db.batch([statements[0], ...statements.slice(1)]);
     return reply({ ok: true });
   } catch (e) {
-    if (/unique constraint/i.test(String(e) + " " + String((e as Error).cause)))
+    if (
+      /unique constraint/i.test(String(e) + " " + String((e as Error).cause))
+    ) {
+      if (photoId && env.BUCKET)
+        await env.BUCKET.delete(productImageKey(owner, photoId)).catch(
+          () => {},
+        );
       return conflict();
+    }
     throw e;
   }
 }

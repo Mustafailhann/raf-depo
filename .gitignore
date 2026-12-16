@@ -43,3 +43,7 @@ yarn-error.log*
 
 # OS metadata
 .DS_Store
+
+# Copied from the locked OCR dependencies before each dev/build command.
+/public/ocr/*.js
+/public/ocr/*.txt

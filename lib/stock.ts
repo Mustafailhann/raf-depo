@@ -3,6 +3,8 @@ export type Movement = Omit<typeof movements.$inferSelect, "owner">;
 export type Kind = Movement["kind"];
 export type Product = Pick<Movement, "brand" | "model">;
 export type StockGroup = Product & {
+  productName: string;
+  photoId: string;
   key: string;
   updated: number;
   devices: Movement[];
@@ -25,13 +27,26 @@ export function validCode(s: string) {
 export function currentStock(log: Movement[]) {
   const units = new Map<string, Movement>();
   const products = new Map<string, StockGroup>();
-  for (const m of log) units.set(m.code, m);
+  const labels = new Map<string, { productName: string; photoId: string }>();
+  for (const m of log) {
+    units.set(m.code, m);
+    if (m.productName != null || m.photoId != null) {
+      const key = modelKey(m);
+      const profile = labels.get(key);
+      labels.set(key, {
+        productName: m.productName ?? profile?.productName ?? "",
+        photoId: m.photoId ?? profile?.photoId ?? "",
+      });
+    }
+  }
   for (const m of units.values()) {
     const key = modelKey(m);
     let g = products.get(key);
     if (!g) {
       g = {
         key,
+        productName: labels.get(key)?.productName || "",
+        photoId: labels.get(key)?.photoId || "",
         brand: m.brand,
         model: m.model,
         updated: m.id,

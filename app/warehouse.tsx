@@ -7,13 +7,13 @@ import {
   CircleHelp,
   Warehouse as Depot,
   ScanLine,
+  ScanText,
   PackagePlus,
   PackageMinus,
   Search,
   Plus,
   Download,
   ChevronRight,
-  Package,
   Barcode,
   MapPin,
   CheckCircle2,
@@ -28,6 +28,7 @@ import {
   matches,
   type Movement,
   modelKey,
+  fold,
 } from "@/lib/stock";
 import {
   Dialog,
@@ -46,6 +47,7 @@ import {
   exportCsv,
   type Change,
 } from "./ui";
+import { ProductTile } from "./photo-ui";
 import CameraPanel from "./camera";
 
 const modes = [
@@ -299,7 +301,9 @@ export default function Warehouse() {
         (g) =>
           (filter === "all" ||
             (filter === "yes" ? g.count > 0 : g.count === 0)) &&
-          (!search || g.devices.some((m) => matches(m, search))),
+          (!search ||
+            fold(g.productName).includes(fold(search)) ||
+            g.devices.some((m) => matches(m, search))),
       ),
     [all, filter, search],
   );
@@ -447,12 +451,25 @@ export default function Warehouse() {
                   </>
                 ) : (
                   <>
-                    <ScanLine />
-                    {mode === "in"
-                      ? "Yeni barkodları bir ürün modeliyle eşleştirin."
-                      : mode === "out"
-                        ? "Çıkışını yapacağınız cihazın barkodunu okutun."
-                        : "Barkodla cihazın modelini, rafını ve geçmişini görün."}
+                    {mode === "in" ? (
+                      <button
+                        className="photoEntry"
+                        disabled={busy || loading || !!syncError}
+                        onClick={() =>
+                          open({ type: "new", code: value.trim() || undefined })
+                        }
+                      >
+                        <ScanText />
+                        Fotoğraftan ekle
+                      </button>
+                    ) : (
+                      <>
+                        <ScanLine />
+                        {mode === "out"
+                          ? "Çıkışını yapacağınız cihazın barkodunu okutun."
+                          : "Barkodla cihazın modelini, rafını ve geçmişini görün."}
+                      </>
+                    )}
                     <span className="shortcut">
                       <kbd>F2</kbd> Barkod alanı
                     </span>
@@ -495,7 +512,12 @@ export default function Warehouse() {
               <button
                 className="btn primary"
                 disabled={loading || !!syncError || busy}
-                onClick={() => open({ type: "new" })}
+                onClick={() =>
+                  open({
+                    type: "new",
+                    code: mode === "in" ? value.trim() || undefined : undefined,
+                  })
+                }
               >
                 <Plus />
                 Ürün ekle
@@ -574,7 +596,7 @@ export default function Warehouse() {
                 <div className="gridrow tablehead">
                   <span>Tarih ve saat</span>
                   <span>İşlem</span>
-                  <span>Marka ve model</span>
+                  <span>Ürün ve model</span>
                   <span>Barkod</span>
                   <span>Raf</span>
                 </div>
@@ -599,7 +621,7 @@ export default function Warehouse() {
             ) : (
               <div className="inventory">
                 <div className="gridrow tablehead">
-                  <span>Marka ve model</span>
+                  <span>Ürün ve model</span>
                   <span>Raf</span>
                   <span>Son işlem</span>
                   <span>Stok adedi</span>
@@ -612,12 +634,13 @@ export default function Warehouse() {
                     onClick={() => group(g.key)}
                   >
                     <div className="name">
-                      <span className="tile">
-                        <Package />
-                      </span>
+                      <ProductTile id={g.photoId} />
                       <div>
-                        <strong>{g.brand}</strong>
-                        <span>{g.model}</span>
+                        <strong>{g.productName || g.brand}</strong>
+                        <span>
+                          {g.productName ? g.brand + " · " : ""}
+                          {g.model}
+                        </span>
                       </div>
                     </div>
                     <span className="shelf">
@@ -660,7 +683,12 @@ export default function Warehouse() {
         )}
       </main>
       {panel && (
-        <Dialog key={panel.type} title={panelTitle} close={close}>
+        <Dialog
+          key={panel.type}
+          title={panelTitle}
+          close={close}
+          wide={panel.type === "new"}
+        >
           {problem && (
             <div className="warning formproblem" role="alert">
               {problem}
@@ -717,6 +745,7 @@ export default function Warehouse() {
             <Unit
               key={device.id}
               m={device}
+              group={all.products.get(modelKey(device))}
               log={log}
               dup={!!panel.dup}
               view={() => group(modelKey(device))}

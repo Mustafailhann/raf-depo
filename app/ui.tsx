@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   X,
   ScanBarcode,
-  Package,
   Plus,
   Smartphone,
   ChevronRight,
@@ -21,6 +20,7 @@ import {
   Undo2,
   Play,
 } from "lucide-react";
+import { PhotoInput, ProductTile, photoUrl } from "./photo-ui";
 import { QRCodeSVG } from "qrcode.react";
 import {
   batchLimit,
@@ -37,6 +37,8 @@ import {
 
 export type Change = {
   kind: Kind;
+  productName?: string;
+  photo?: string;
   brand: string;
   model: string;
   shelf: string;
@@ -70,7 +72,9 @@ export function Dialog({
     const el = ref.current!;
     el.showModal();
     if (matchMedia("(pointer:fine)").matches)
-      el.querySelector<HTMLInputElement>("[data-initial]")?.focus();
+      el.querySelector<HTMLInputElement>("[data-initial]")?.focus({
+        preventScroll: true,
+      });
     return () => el.close();
   }, []);
   return (
@@ -175,11 +179,11 @@ export function Field({
       <button
         className="btn cam"
         type="button"
-        aria-label="Kamerayı aç"
+        aria-label={hero ? "Barkod tara" : "Barkod kamerasını aç"}
         onClick={photo}
       >
         <Camera />
-        {hero && <span>Kamerayı aç</span>}
+        {hero && <span>Barkod tara</span>}
       </button>
     </div>
   );
@@ -324,9 +328,10 @@ export function Help({ demo, phone }: { demo: () => void; phone: () => void }) {
         <div>
           <h3>İlk cihazı kaydedin</h3>
           <p>
-            Stok girişinde benzersiz barkodu okutun. Marka ve modeli yazıp stoğa
-            ekleyin. Okuyucunuz klavye gibi çalışıyorsa F2 ile barkod alanına
-            geçin ve kodu Enter ile gönderin.
+            “Fotoğraftan ekle” ile kutunun ön yüzünü çekin. Ürün görselini ve
+            okunan alanları kontrol edin. Her cihazın kendi barkodunu okutun,
+            ardından “Stoğa ekle”yi seçin. Okuyucunuz klavye gibi çalışıyorsa F2
+            ile barkod alanına geçin ve kodu Enter ile gönderin.
           </p>
         </div>
       </section>
@@ -434,6 +439,11 @@ export function ModelForm({
   launch: (fn: (s: string) => void) => void;
   back: () => void;
 }) {
+  const original = edit ? all.products.get(modelKey(edit)) : undefined;
+  const [productName, setProductName] = useState(original?.productName || "");
+  const [photo, setPhoto] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [overwrite, setOverwrite] = useState(false);
   const [selected, setSelected] = useState(initialGroup?.key || ""),
     [brand, setBrand] = useState(edit?.brand || ""),
     [model, setModel] = useState(edit?.model || "");
@@ -445,10 +455,34 @@ export function ModelForm({
     [codes, setCodes] = useState<string[]>(initialCode ? [initialCode] : []),
     [warn, setWarn] = useState("");
   const field = useRef<HTMLInputElement>(null);
+  const problem = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (warn) problem.current?.scrollIntoView({ block: "nearest" });
+  }, [warn]);
   const existing = all.products.get(selected),
     chosen = existing || { brand: tidy(brand), model: tidy(model) };
   const match = all.products.get(modelKey(chosen));
   const group = match || chosen;
+  const changingSaved = !!(
+    match &&
+    (!edit || match.key !== original?.key) &&
+    !existing &&
+    ((photo && match.photoId) ||
+      (productName &&
+        match.productName &&
+        tidy(productName) !== match.productName))
+  );
+  function fillPhoto(result: {
+    brand: string;
+    productName: string;
+    model: string;
+  }) {
+    setOverwrite(false);
+    setWarn("");
+    setBrand(result.brand || (edit?.brand ?? ""));
+    setModel(result.model || (edit?.model ?? ""));
+    setProductName(result.productName || (original?.productName ?? ""));
+  }
   function check(c: string, arr: string[]) {
     if (!validCode(c))
       return "Geçerli bir barkod girin (en fazla 180 karakter).";
@@ -480,7 +514,7 @@ export function ModelForm({
     field.current?.focus();
   }
   function submit() {
-    if (busy) return;
+    if (busy || scanning) return;
     const pending = tag.trim() ? [...codes, tag.trim()] : codes;
     if (!edit) {
       if (!pending.length) {
@@ -505,6 +539,15 @@ export function ModelForm({
       kind: edit ? "edit" : "in",
       brand: group.brand,
       model: group.model,
+      ...(!existing && photo && (!match?.photoId || !changingSaved || overwrite)
+        ? { photo }
+        : {}),
+      ...(!existing &&
+      ((tidy(productName) &&
+        (!match?.productName || !changingSaved || overwrite)) ||
+        (edit && original?.key === match?.key && original?.productName))
+        ? { productName: tidy(productName) }
+        : {}),
       shelf: tidy(shelf),
       items: edit
         ? [{ code: edit.code, version: edit.version }]
@@ -516,6 +559,127 @@ export function ModelForm({
   }
   return (
     <div className="stack">
+      {warn && (
+        <div ref={problem} role="alert" className="warning">
+          {warn}
+        </div>
+      )}
+      {!existing && (
+        <PhotoInput
+          list={all.list}
+          prior={original?.photoId}
+          photo={photo}
+          fill={fillPhoto}
+          change={setPhoto}
+          lock={setScanning}
+          busy={busy}
+        />
+      )}
+      {all.list.length > 0 && (
+        <label className="formlabel">
+          Ürün modeli
+          <select
+            disabled={busy || scanning}
+            value={selected}
+            onChange={(e) => {
+              const g = all.products.get(e.target.value);
+              setSelected(e.target.value);
+              setOverwrite(false);
+              setWarn("");
+              if (g) setShelf(g.shelves.length === 1 ? g.shelves[0] : "");
+            }}
+          >
+            <option value="">
+              {edit ? "Bilgileri düzenle" : "Yeni model tanımla"}
+            </option>
+            {all.list.map((g) => (
+              <option key={g.key} value={g.key}>
+                {g.brand} · {g.model}
+                {g.productName ? " · " + g.productName : ""} ({g.count} adet)
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {existing && (existing.photoId || existing.productName) && (
+        <div className="modelhero">
+          <ProductTile id={existing.photoId} />
+          <div>
+            <strong>{existing.productName || existing.brand}</strong>
+            <span>
+              {existing.brand} · {existing.model}
+            </span>
+          </div>
+        </div>
+      )}
+      {!existing && (
+        <label className="formlabel">
+          Ürün adı
+          <input
+            className="input"
+            placeholder="Örn. IP güvenlik kamerası"
+            maxLength={160}
+            value={productName}
+            onChange={(e) => setProductName(e.target.value)}
+            disabled={scanning || busy}
+          />
+        </label>
+      )}
+      {!existing && (
+        <div className="pair">
+          <label className="formlabel">
+            Marka
+            <input
+              className="input"
+              data-initial={edit ? "yes" : undefined}
+              disabled={scanning || busy}
+              maxLength={80}
+              value={brand}
+              onChange={(e) => setBrand(e.target.value)}
+              placeholder="Örn. Hikvision"
+              list="brands"
+            />
+          </label>
+          <datalist id="brands">
+            {Array.from(new Set(all.list.map((g) => g.brand))).map((b) => (
+              <option key={b} value={b} />
+            ))}
+          </datalist>
+          <label className="formlabel">
+            Model
+            <input
+              className="input"
+              disabled={scanning || busy}
+              maxLength={120}
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="Örn. EWR-F303"
+            />
+          </label>
+        </div>
+      )}
+      {match && (!edit || modelKey(edit) !== match.key) && (
+        <div className="info">
+          <Layers3 />
+          Bu model stokta {match.count} adet. Kaydettiğinizde aynı satırda
+          görünecek.
+        </div>
+      )}
+      {changingSaved && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={overwrite}
+            onChange={(e) => setOverwrite(e.target.checked)}
+          />
+          Kayıtlı modelin ürün bilgilerini yeni taramayla güncelle
+        </label>
+      )}
+      {edit && original && !existing && match?.key === original.key && (
+        <p className="small">
+          Ürün adı ve görseli bu modelin tüm cihazları için ortaktır.
+        </p>
+      )}
       {edit ? (
         <div className="codebox">
           <Barcode />
@@ -523,7 +687,7 @@ export function ModelForm({
         </div>
       ) : (
         <>
-          <div className="stack smallgap">
+          <div className="stack smallgap serials">
             <div className="labelrow">
               Cihaz barkodları{" "}
               <span>
@@ -561,76 +725,10 @@ export function ModelForm({
               initial={true}
             />
             <p className="small">
-              Aynı modelin diğer barkodlarını da buraya okutabilirsiniz.
+              Her cihazın benzersiz barkodunu veya seri numarasını okutun.
             </p>
           </div>
         </>
-      )}
-      {warn && (
-        <div role="alert" className="warning">
-          {warn}
-        </div>
-      )}
-      {all.list.length > 0 && (
-        <label className="formlabel">
-          Ürün modeli
-          <select
-            value={selected}
-            onChange={(e) => {
-              const g = all.products.get(e.target.value);
-              setSelected(e.target.value);
-              setWarn("");
-              if (g) setShelf(g.shelves.length === 1 ? g.shelves[0] : "");
-            }}
-          >
-            <option value="">
-              {edit ? "Bilgileri düzenle" : "Yeni model tanımla"}
-            </option>
-            {all.list.map((g) => (
-              <option key={g.key} value={g.key}>
-                {g.brand} · {g.model} ({g.count} adet)
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {!existing && (
-        <div className="pair">
-          <label className="formlabel">
-            Marka
-            <input
-              className="input"
-              data-initial={edit ? "yes" : undefined}
-              maxLength={80}
-              value={brand}
-              onChange={(e) => setBrand(e.target.value)}
-              placeholder="Örn. Hikvision"
-              list="brands"
-            />
-          </label>
-          <datalist id="brands">
-            {Array.from(new Set(all.list.map((g) => g.brand))).map((b) => (
-              <option key={b} value={b} />
-            ))}
-          </datalist>
-          <label className="formlabel">
-            Model
-            <input
-              className="input"
-              maxLength={120}
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder="Örn. DS-2CD2043G2-I"
-            />
-          </label>
-        </div>
-      )}
-      {match && (!edit || modelKey(edit) !== match.key) && (
-        <div className="info">
-          <Layers3 />
-          Bu model stokta {match.count} adet. Kaydettiğinizde aynı satırda
-          görünecek.
-        </div>
       )}
       <label className="formlabel">
         <span>
@@ -648,7 +746,11 @@ export function ModelForm({
         <button className="btn outline" disabled={busy} onClick={back}>
           Vazgeç
         </button>
-        <button className="btn primary" disabled={busy} onClick={submit}>
+        <button
+          className="btn primary"
+          disabled={busy || scanning}
+          onClick={submit}
+        >
           <Check />
           {busy ? "Kaydediliyor…" : edit ? "Kaydet" : "Stoğa ekle"}
         </button>
@@ -665,6 +767,7 @@ export function ModelDetail({
   unit: (m: Movement) => void;
   add: () => void;
 }) {
+  const [expanded, expand] = useState(false);
   const [search, setSearch] = useState(""),
     [showOut, setShowOut] = useState(group.count === 0);
   const rows = group.devices.filter(
@@ -673,15 +776,39 @@ export function ModelDetail({
   return (
     <div className="stack">
       <div className="modelhero">
-        <span className="tile">
-          <Package />
-        </span>
+        {group.photoId ? (
+          <button
+            aria-label={expanded ? "Görseli küçült" : "Görseli büyüt"}
+            aria-expanded={expanded}
+            onClick={() => expand(!expanded)}
+            className="zoomPhoto"
+          >
+            <ProductTile id={group.photoId} />
+          </button>
+        ) : (
+          <ProductTile />
+        )}
         <div>
-          <strong>{group.brand}</strong>
-          <span>{group.model}</span>
+          <strong>{group.productName || group.brand}</strong>
+          <span>
+            {group.productName ? group.brand + " · " : ""}
+            {group.model}
+          </span>
         </div>
         <b>{group.count} adet</b>
       </div>
+      {expanded && group.photoId && (
+        <button
+          aria-label="Büyük görseli kapat"
+          className="zoomed"
+          onClick={() => expand(false)}
+        >
+          <img
+            alt={group.productName || group.brand + " " + group.model}
+            src={photoUrl(group.photoId)}
+          />
+        </button>
+      )}
       <SearchBox value={search} change={setSearch} hint="Barkod veya raf ara" />
       {group.count < group.devices.length && (
         <label className="check">
@@ -720,6 +847,7 @@ export function ModelDetail({
   );
 }
 export function Unit({
+  group,
   m,
   log,
   dup,
@@ -729,6 +857,7 @@ export function Unit({
   busy,
 }: {
   m: Movement;
+  group?: StockGroup;
   log: Movement[];
   dup: boolean;
   view: () => void;
@@ -758,12 +887,13 @@ export function Unit({
         </span>
       </div>
       <button className="modelhero" onClick={view}>
-        <span className="tile">
-          <Package />
-        </span>
+        <ProductTile id={group?.photoId} />
         <div>
-          <strong>{m.brand}</strong>
-          <span>{m.model}</span>
+          <strong>{group?.productName || m.brand}</strong>
+          <span>
+            {group?.productName ? m.brand + " · " : ""}
+            {m.model}
+          </span>
         </div>
         <ChevronRight />
       </button>
@@ -877,8 +1007,16 @@ export function exportCsv(
         ]),
       ]
     : [
-        ["Marka", "Model", "Stok adedi", "Stoktaki barkodlar", "Raflar"],
+        [
+          "Ürün adı",
+          "Marka",
+          "Model",
+          "Stok adedi",
+          "Stoktaki barkodlar",
+          "Raflar",
+        ],
         ...groups.map((g) => [
+          g.productName,
           g.brand,
           g.model,
           g.count,

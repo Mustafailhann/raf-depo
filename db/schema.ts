@@ -18,6 +18,9 @@ export const movements = sqliteTable(
     brand: text("brand").notNull(),
     model: text("model").notNull(),
     shelf: text("shelf").notNull(),
+    // Optional metadata updates. The latest supplied value belongs to the whole model.
+    productName: text("product_name"),
+    photoId: text("photo_id"),
     time: integer("time").notNull(),
   },
   (t) => [
