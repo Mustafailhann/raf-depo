@@ -1,0 +1,9 @@
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg preserveAspectRatio="none" viewBox="0 0 528 200" version="1.1" xmlns="http://www.w3.org/2000/svg">
+ <desc>Zint Generated Symbol</desc>
+ <g id="barcode" fill="#1C304D">
+  <rect x="0" y="0" width="528" height="200" fill="#FFFFFF"/>
+  <path d="M40 0h8v200h-8ZM52 0h4v200h-4ZM64 0h4v200h-4ZM84 0h4v200h-4ZM92 0h8v200h-8ZM112 0h12v200h-12ZM128 0h4v200h-4ZM136 0h4v200h-4ZM152 0h8v200h-8ZM172 0h4v200h-4ZM180 0h12v200h-12ZM196 0h8v200h-8ZM216 0h4v200h-4ZM228 0h8v200h-8ZM240 0h12v200h-12ZM260 0h4v200h-4ZM272 0h12v200h-12ZM288 0h8v200h-8ZM304 0h4v200h-4ZM312 0h12v200h-12ZM328 0h16v200h-16ZM348 0h8v200h-8ZM364 0h8v200h-8ZM376 0h8v200h-8ZM392 0h8v200h-8ZM404 0h12v200h-12ZM420 0h4v200h-4ZM436 0h8v200h-8ZM456 0h12v200h-12ZM472 0h4v200h-4ZM480 0h8v200h-8Z"/>
+ </g>
+</svg>

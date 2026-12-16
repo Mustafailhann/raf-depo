@@ -1,0 +1,905 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import {
+  X,
+  ScanBarcode,
+  Package,
+  Plus,
+  Smartphone,
+  ChevronRight,
+  Camera,
+  Search,
+  Check,
+  Boxes,
+  Barcode,
+  ScanLine,
+  PackageMinus,
+  RefreshCcw,
+  Pencil,
+  MapPin,
+  Layers3,
+  Undo2,
+  Play,
+} from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  batchLimit,
+  currentStock,
+  matches,
+  modelKey,
+  tidy,
+  validCode,
+  type Movement,
+  type StockGroup,
+  type Kind,
+  csvField,
+} from "@/lib/stock";
+
+export type Change = {
+  kind: Kind;
+  brand: string;
+  model: string;
+  shelf: string;
+  items: { code: string; version: number }[];
+};
+export type Catalog = ReturnType<typeof currentStock>;
+export const labels = {
+  in: "Stok girişi",
+  out: "Stok çıkışı",
+  edit: "Düzeltme",
+};
+export const fmt = (t: number) =>
+  new Date(t).toLocaleString("tr-TR", {
+    dateStyle: "short",
+    timeStyle: "short",
+    timeZone: "Europe/Istanbul",
+  });
+export function Dialog({
+  title,
+  close,
+  children,
+  wide = false,
+}: {
+  title: string;
+  close: () => void;
+  children: React.ReactNode;
+  wide?: boolean;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    if (matchMedia("(pointer:fine)").matches)
+      el.querySelector<HTMLInputElement>("[data-initial]")?.focus();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      aria-label={title}
+      className={wide ? "wide" : ""}
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) close();
+      }}
+    >
+      <div className="modalwrap">
+        <header className="dialoghead">
+          <h2>{title}</h2>
+          <button
+            className="icon"
+            aria-label="Kapat"
+            onClick={close}
+            type="button"
+          >
+            <X />
+          </button>
+        </header>
+        <div className="modalbody">{children}</div>
+      </div>
+    </dialog>
+  );
+}
+export function Field({
+  value,
+  change,
+  submit,
+  photo,
+  hero = false,
+  refEl,
+  initial = false,
+}: {
+  value: string;
+  change: (s: string) => void;
+  submit: () => void;
+  photo: () => void;
+  hero?: boolean;
+  refEl: React.RefObject<HTMLInputElement | null>;
+  initial?: boolean;
+}) {
+  return (
+    <div className={hero ? "scanrow mainfield" : "scanrow"}>
+      <div className="field">
+        <ScanBarcode />
+        <input
+          ref={refEl}
+          spellCheck="false"
+          autoCorrect="off"
+          autoCapitalize="none"
+          autoComplete="off"
+          aria-label={hero ? "Barkod veya seri numarası" : "Cihaz barkodu"}
+          data-initial={initial ? "yes" : undefined}
+          placeholder={
+            hero ? "Barkod okutun veya seri numarası girin" : "Barkod girin"
+          }
+          value={value}
+          onChange={(e) => change(e.target.value)}
+          onKeyDown={(e) => {
+            if (
+              e.key === "Enter" ||
+              (e.key === "Tab" && value.trim() && !e.shiftKey)
+            ) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <button
+          className={"enter" + (value.trim() ? " filled" : "")}
+          type="button"
+          aria-label={hero ? "Barkodu işle" : "Barkodu ekle"}
+          onClick={submit}
+        >
+          {hero ? (
+            <>
+              <span>Enter</span>
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M16 4v7H4m4-4-4 4 4 4" />
+              </svg>
+            </>
+          ) : (
+            <Plus />
+          )}
+        </button>
+      </div>
+      <button
+        className="btn cam"
+        type="button"
+        aria-label="Kamerayı aç"
+        onClick={photo}
+      >
+        <Camera />
+        {hero && <span>Kamerayı aç</span>}
+      </button>
+    </div>
+  );
+}
+export function Example({ demo }: { demo: () => void }) {
+  return (
+    <div className="starter">
+      <div className="intro">
+        <div className="introLabel">
+          <Layers3 />
+          Nasıl çalışır?
+        </div>
+        <h2>Aynı model, tek satır</h2>
+        <p>
+          Her cihazın barkodunu ayrı okutun. Marka ve modeli aynı olan cihazlar
+          stokta birlikte sayılır.
+        </p>
+        <button className="btn outline" onClick={demo}>
+          <Play />
+          Örneği dene
+        </button>
+      </div>
+      <div className="example">
+        <div className="samples">
+          {["KAM-001", "KAM-002"].map((s) => (
+            <div className="label" key={s}>
+              <img alt="" src={"/" + s + ".svg"} />
+              <span>{s}</span>
+            </div>
+          ))}
+        </div>
+        <svg
+          viewBox="0 0 88 154"
+          className="joins"
+          fill="none"
+          preserveAspectRatio="none"
+          aria-hidden
+        >
+          <path
+            d="M0 34H24Q39 34 39 51V103Q39 120 24 120H0M39 77H88"
+            stroke="#87AEFC"
+            strokeWidth="2"
+          />
+          <circle
+            cx="39"
+            cy="77"
+            r="5"
+            fill="#2D70FD"
+            stroke="white"
+            strokeWidth="2"
+          />
+        </svg>
+        <div className="productExample">
+          <img src="/camera.svg" alt="Güvenlik kamerası" />
+          <div>
+            <strong>Hikvision</strong>
+            <span>DS-2CD2043G2-I</span>
+          </div>
+          <b>2 adet</b>
+        </div>
+      </div>
+    </div>
+  );
+}
+export function Demo({ close }: { close: () => void }) {
+  const [seen, setSeen] = useState<string[]>([]),
+    [msg, setMsg] = useState(""),
+    [input, setInput] = useState("");
+  function scan(s: string) {
+    setInput("");
+    if (!["KAM-001", "KAM-002"].includes(s))
+      return setMsg("Bu denemede KAM-001 ve KAM-002 kodları geçerli.");
+    if (seen.includes(s)) return setMsg(s + " zaten stokta. Adet değişmedi.");
+    setMsg("");
+    setSeen([...seen, s]);
+  }
+  return (
+    <div className="stack">
+      <p>
+        İki kameranın barkodlarına sırayla dokunun veya okuyucuyla okutun. Bu
+        deneme deponuzu etkilemez.
+      </p>
+      <div className="samples demo">
+        {["KAM-001", "KAM-002"].map((s) => (
+          <button
+            className={"label" + (seen.includes(s) ? " picked" : "")}
+            key={s}
+            onClick={() => scan(s)}
+          >
+            <img alt="" src={"/" + s + ".svg"} />
+            <span>{s}</span>
+          </button>
+        ))}
+      </div>
+      <input
+        className="input"
+        data-initial
+        aria-label="Örnek kod"
+        placeholder="Örnek barkod"
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            scan(input.trim());
+          }
+        }}
+      />
+      {msg && <div className="warning">{msg}</div>}
+      <div className="productExample demoproduct">
+        <img src="/camera.svg" alt="" />
+        <div>
+          <strong>Hikvision</strong>
+          <span>DS-2CD2043G2-I</span>
+        </div>
+        <b aria-live="polite">{seen.length} adet</b>
+      </div>
+      <div className="split">
+        <button
+          className="btn outline"
+          onClick={() => {
+            setSeen([]);
+            setMsg("");
+            setInput("");
+          }}
+        >
+          <RefreshCcw />
+          Sıfırla
+        </button>
+        <button className="btn primary" onClick={close}>
+          Depoya dön
+        </button>
+      </div>
+    </div>
+  );
+}
+export function Help({ demo, phone }: { demo: () => void; phone: () => void }) {
+  return (
+    <div className="stack guidance">
+      <section>
+        <ScanBarcode />
+        <div>
+          <h3>İlk cihazı kaydedin</h3>
+          <p>
+            Stok girişinde benzersiz barkodu okutun. Marka ve modeli yazıp stoğa
+            ekleyin. Okuyucunuz klavye gibi çalışıyorsa F2 ile barkod alanına
+            geçin ve kodu Enter ile gönderin.
+          </p>
+        </div>
+      </section>
+      <section>
+        <Boxes />
+        <div>
+          <h3>Aynı modelden birden fazla cihaz</h3>
+          <p>
+            Ürün satırına dokunup “Barkod ekle”yi seçin. Her cihazın seri
+            numarasını ayrı okutun. Bir işlemde en fazla {batchLimit} cihaz
+            ekleyebilirsiniz. Aynı kod stokta iki kez sayılamaz.
+          </p>
+        </div>
+      </section>
+      <section>
+        <PackageMinus />
+        <div>
+          <h3>Çıkış ve iade</h3>
+          <p>
+            Stok çıkışında cihazı okutun ve onaylayın. Geri gelirse aynı kodu
+            stok girişinde okutmanız yeterli. Yanlış model veya raf bilgisini
+            cihaz detayından düzeltebilirsiniz.
+          </p>
+        </div>
+      </section>
+      <section>
+        <Smartphone />
+        <div>
+          <h3>Telefondan tarama</h3>
+          <p>
+            Kameraya izin verin veya bir barkod fotoğrafı seçin. İnternete bağlı
+            cihazlar aynı hesapla açıldığında stok listesi otomatik güncellenir.
+          </p>
+        </div>
+      </section>
+      <div className="split">
+        <button className="btn outline" onClick={demo}>
+          <Play />
+          Örneği dene
+        </button>
+        <button className="btn primary" onClick={phone}>
+          <Smartphone />
+          Telefonda aç
+        </button>
+      </div>
+    </div>
+  );
+}
+export function Phone() {
+  const url = window.location.origin + "/";
+  return (
+    <div className="stack center">
+      <p>
+        Telefonunuzun kamerasıyla bu QR kodunu okutun. Aynı ChatGPT hesabıyla
+        giriş yaptığınızda deponuz açılır.
+      </p>
+      <div className="qr">
+        <QRCodeSVG value={url} size={205} level="M" marginSize={3} />
+      </div>
+      <a className="url" href={url}>
+        {url}
+      </a>
+    </div>
+  );
+}
+export function SearchBox({
+  value,
+  change,
+  hint,
+}: {
+  value: string;
+  change: (s: string) => void;
+  hint: string;
+}) {
+  return (
+    <label className="search">
+      <Search />
+      <input
+        type="search"
+        autoComplete="off"
+        placeholder={hint}
+        aria-label={hint}
+        value={value}
+        onChange={(e) => change(e.target.value)}
+      />
+    </label>
+  );
+}
+export function ModelForm({
+  all,
+  initialCode = "",
+  initialGroup,
+  edit,
+  save,
+  busy,
+  launch,
+  back,
+}: {
+  all: Catalog;
+  initialCode?: string;
+  initialGroup?: StockGroup;
+  edit?: Movement;
+  save: (c: Change) => void;
+  busy: boolean;
+  launch: (fn: (s: string) => void) => void;
+  back: () => void;
+}) {
+  const [selected, setSelected] = useState(initialGroup?.key || ""),
+    [brand, setBrand] = useState(edit?.brand || ""),
+    [model, setModel] = useState(edit?.model || "");
+  const [shelf, setShelf] = useState(
+    edit?.shelf ??
+      (initialGroup?.shelves.length === 1 ? initialGroup.shelves[0] : ""),
+  );
+  const [tag, setTag] = useState(""),
+    [codes, setCodes] = useState<string[]>(initialCode ? [initialCode] : []),
+    [warn, setWarn] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const existing = all.products.get(selected),
+    chosen = existing || { brand: tidy(brand), model: tidy(model) };
+  const match = all.products.get(modelKey(chosen));
+  const group = match || chosen;
+  function check(c: string, arr: string[]) {
+    if (!validCode(c))
+      return "Geçerli bir barkod girin (en fazla 180 karakter).";
+    if (arr.includes(c)) return "Bu barkod zaten listede. Adet değişmedi.";
+    if (arr.length >= batchLimit)
+      return "Bu girişte en fazla " + batchLimit + " cihaz kaydedebilirsiniz.";
+    const unit = all.units.get(c);
+    if (unit && unit.kind !== "out")
+      return c + " zaten stokta (" + unit.brand + " " + unit.model + ").";
+    if (unit && modelKey(unit) !== modelKey(group))
+      return (
+        c +
+        " kodu " +
+        unit.brand +
+        " " +
+        unit.model +
+        " modeline ait. Bu modeli seçin."
+      );
+    return "";
+  }
+  function append(s: string) {
+    const c = s.trim();
+    const err = check(c, codes);
+    setWarn(err);
+    if (!err) {
+      setCodes([...codes, c]);
+      setTag("");
+    } else if (c === tag.trim()) setTag("");
+    field.current?.focus();
+  }
+  function submit() {
+    if (busy) return;
+    const pending = tag.trim() ? [...codes, tag.trim()] : codes;
+    if (!edit) {
+      if (!pending.length) {
+        setWarn("En az bir barkod okutun.");
+        field.current?.focus();
+        return;
+      }
+      for (let i = 0; i < pending.length; i++) {
+        const err = check(pending[i], pending.slice(0, i));
+        if (err) {
+          setWarn(err);
+          return;
+        }
+      }
+    }
+    if (!group.brand || !group.model) {
+      setWarn("Marka ve modeli belirtin.");
+      return;
+    }
+    setWarn("");
+    save({
+      kind: edit ? "edit" : "in",
+      brand: group.brand,
+      model: group.model,
+      shelf: tidy(shelf),
+      items: edit
+        ? [{ code: edit.code, version: edit.version }]
+        : pending.map((code) => ({
+            code,
+            version: all.units.get(code)?.version || 0,
+          })),
+    });
+  }
+  return (
+    <div className="stack">
+      {edit ? (
+        <div className="codebox">
+          <Barcode />
+          <span>{edit.code}</span>
+        </div>
+      ) : (
+        <>
+          <div className="stack smallgap">
+            <div className="labelrow">
+              Cihaz barkodları{" "}
+              <span>
+                {codes.length} / {batchLimit}
+              </span>
+            </div>
+            {codes.length > 0 && (
+              <div className="tokens">
+                {codes.map((c) => (
+                  <span key={c}>
+                    {c}
+                    <button
+                      type="button"
+                      aria-label={c + " kodunu kaldır"}
+                      onClick={() => {
+                        setCodes(codes.filter((n) => n !== c));
+                        setWarn("");
+                      }}
+                    >
+                      <X />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <Field
+              refEl={field}
+              value={tag}
+              change={(s) => {
+                setTag(s);
+                setWarn("");
+              }}
+              submit={() => append(tag)}
+              photo={() => launch(append)}
+              initial={true}
+            />
+            <p className="small">
+              Aynı modelin diğer barkodlarını da buraya okutabilirsiniz.
+            </p>
+          </div>
+        </>
+      )}
+      {warn && (
+        <div role="alert" className="warning">
+          {warn}
+        </div>
+      )}
+      {all.list.length > 0 && (
+        <label className="formlabel">
+          Ürün modeli
+          <select
+            value={selected}
+            onChange={(e) => {
+              const g = all.products.get(e.target.value);
+              setSelected(e.target.value);
+              setWarn("");
+              if (g) setShelf(g.shelves.length === 1 ? g.shelves[0] : "");
+            }}
+          >
+            <option value="">
+              {edit ? "Bilgileri düzenle" : "Yeni model tanımla"}
+            </option>
+            {all.list.map((g) => (
+              <option key={g.key} value={g.key}>
+                {g.brand} · {g.model} ({g.count} adet)
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!existing && (
+        <div className="pair">
+          <label className="formlabel">
+            Marka
+            <input
+              className="input"
+              data-initial={edit ? "yes" : undefined}
+              maxLength={80}
+              value={brand}
+              onChange={(e) => setBrand(e.target.value)}
+              placeholder="Örn. Hikvision"
+              list="brands"
+            />
+          </label>
+          <datalist id="brands">
+            {Array.from(new Set(all.list.map((g) => g.brand))).map((b) => (
+              <option key={b} value={b} />
+            ))}
+          </datalist>
+          <label className="formlabel">
+            Model
+            <input
+              className="input"
+              maxLength={120}
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="Örn. DS-2CD2043G2-I"
+            />
+          </label>
+        </div>
+      )}
+      {match && (!edit || modelKey(edit) !== match.key) && (
+        <div className="info">
+          <Layers3 />
+          Bu model stokta {match.count} adet. Kaydettiğinizde aynı satırda
+          görünecek.
+        </div>
+      )}
+      <label className="formlabel">
+        <span>
+          Raf <em>(isteğe bağlı)</em>
+        </span>
+        <input
+          className="input"
+          maxLength={60}
+          value={shelf}
+          onChange={(e) => setShelf(e.target.value)}
+          placeholder="Örn. A-03"
+        />
+      </label>
+      <div className="actions">
+        <button className="btn outline" disabled={busy} onClick={back}>
+          Vazgeç
+        </button>
+        <button className="btn primary" disabled={busy} onClick={submit}>
+          <Check />
+          {busy ? "Kaydediliyor…" : edit ? "Kaydet" : "Stoğa ekle"}
+        </button>
+      </div>
+    </div>
+  );
+}
+export function ModelDetail({
+  group,
+  unit,
+  add,
+}: {
+  group: StockGroup;
+  unit: (m: Movement) => void;
+  add: () => void;
+}) {
+  const [search, setSearch] = useState(""),
+    [showOut, setShowOut] = useState(group.count === 0);
+  const rows = group.devices.filter(
+    (m) => matches(m, search) && (showOut || m.kind !== "out"),
+  );
+  return (
+    <div className="stack">
+      <div className="modelhero">
+        <span className="tile">
+          <Package />
+        </span>
+        <div>
+          <strong>{group.brand}</strong>
+          <span>{group.model}</span>
+        </div>
+        <b>{group.count} adet</b>
+      </div>
+      <SearchBox value={search} change={setSearch} hint="Barkod veya raf ara" />
+      {group.count < group.devices.length && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={showOut}
+            onChange={(e) => setShowOut(e.target.checked)}
+          />
+          Çıkış yapılanları göster ({group.devices.length - group.count})
+        </label>
+      )}
+      <div className="devices">
+        {rows.length === 0 && <p className="center">Barkod bulunamadı.</p>}
+        {rows.map((m) => (
+          <button key={m.id} onClick={() => unit(m)} className="device">
+            <Barcode />
+            <div>
+              <strong className="code">{m.code}</strong>
+              <small>
+                {m.shelf ? "Raf " + m.shelf + " · " : ""}
+                {fmt(m.time)}
+              </small>
+            </div>
+            <span className={"status " + (m.kind === "out" ? "out" : "in")}>
+              {m.kind === "out" ? "Çıkış yapıldı" : "Stokta"}
+            </span>
+            <ChevronRight />
+          </button>
+        ))}
+      </div>
+      <button className="btn primary" onClick={add}>
+        <Plus />
+        Barkod ekle
+      </button>
+    </div>
+  );
+}
+export function Unit({
+  m,
+  log,
+  dup,
+  view,
+  edit,
+  act,
+  busy,
+}: {
+  m: Movement;
+  log: Movement[];
+  dup: boolean;
+  view: () => void;
+  edit: () => void;
+  act: (c: Change) => void;
+  busy: boolean;
+}) {
+  const out = m.kind === "out";
+  const entries = log.filter((row) => row.code === m.code).reverse();
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <div className="stack">
+      {dup && (
+        <div className="warning" role="alert">
+          {out
+            ? "Bu cihazın çıkışı zaten yapılmış."
+            : "Bu barkod zaten stokta. Adet değişmedi."}
+        </div>
+      )}
+      <div className="unitbar">
+        <b className="code">
+          <Barcode />
+          {m.code}
+        </b>
+        <span className={"status " + (out ? "out" : "in")}>
+          {out ? "Çıkış yapıldı" : "Stokta"}
+        </span>
+      </div>
+      <button className="modelhero" onClick={view}>
+        <span className="tile">
+          <Package />
+        </span>
+        <div>
+          <strong>{m.brand}</strong>
+          <span>{m.model}</span>
+        </div>
+        <ChevronRight />
+      </button>
+      <div className="unitbar">
+        <span>
+          <MapPin />
+          {m.shelf ? "Raf " + m.shelf : "Raf belirtilmedi"}
+        </span>
+        {!out && (
+          <button className="textbtn" onClick={edit}>
+            <Pencil />
+            Düzenle
+          </button>
+        )}
+      </div>
+      <details>
+        <summary>Hareket geçmişi ({entries.length})</summary>
+        <div className="timeline">
+          {entries.map((x) => (
+            <div key={x.id}>
+              <b>{labels[x.kind]}</b>
+              <small>{fmt(x.time)}</small>
+              <span>
+                {x.brand} · {x.model}
+                {x.shelf ? " · " + x.shelf : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      </details>
+      {!confirm ? (
+        <button
+          className={"btn " + (out ? "primary" : "danger")}
+          onClick={() => setConfirm(true)}
+        >
+          {out ? (
+            <>
+              <Undo2 />
+              Stoğa geri al
+            </>
+          ) : (
+            <>
+              <PackageMinus />
+              Çıkış yap
+            </>
+          )}
+        </button>
+      ) : (
+        <Confirm m={m} act={act} busy={busy} back={() => setConfirm(false)} />
+      )}
+    </div>
+  );
+}
+export function Confirm({
+  m,
+  act,
+  busy,
+  back,
+}: {
+  m: Movement;
+  act: (c: Change) => void;
+  busy: boolean;
+  detail?: boolean;
+  back: () => void;
+}) {
+  const out = m.kind === "out";
+  return (
+    <div className="stack">
+      <p>
+        <strong>{m.code}</strong> kodlu {m.brand} {m.model}{" "}
+        {out ? "stoğa geri alınacak." : "stoktan düşülecek."}
+      </p>
+      <div className="actions">
+        <button className="btn outline" disabled={busy} onClick={back}>
+          Vazgeç
+        </button>
+        <button
+          className={"btn " + (out ? "primary" : "danger")}
+          disabled={busy}
+          onClick={() =>
+            act({
+              kind: out ? "in" : "out",
+              brand: m.brand,
+              model: m.model,
+              shelf: m.shelf,
+              items: [{ code: m.code, version: m.version }],
+            })
+          }
+        >
+          {busy ? "Kaydediliyor…" : out ? "Girişi onayla" : "Çıkışı onayla"}
+        </button>
+      </div>
+    </div>
+  );
+}
+export function exportCsv(
+  history: boolean,
+  rows: Movement[],
+  groups: StockGroup[],
+) {
+  const data = history
+    ? [
+        ["Tarih (İstanbul)", "İşlem", "Marka", "Model", "Barkod", "Raf"],
+        ...rows.map((m) => [
+          fmt(m.time),
+          labels[m.kind],
+          m.brand,
+          m.model,
+          m.code,
+          m.shelf,
+        ]),
+      ]
+    : [
+        ["Marka", "Model", "Stok adedi", "Stoktaki barkodlar", "Raflar"],
+        ...groups.map((g) => [
+          g.brand,
+          g.model,
+          g.count,
+          g.devices
+            .filter((m) => m.kind !== "out")
+            .map((m) => m.code)
+            .join(" | "),
+          g.shelves.join(" | "),
+        ]),
+      ];
+  const file = new Blob(
+    ["\uFEFF", data.map((r) => r.map(csvField).join(";")).join("\r\n")],
+    { type: "text/csv;charset=utf-8" },
+  );
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download =
+    (history ? "Hareketler" : "Stok") +
+    "-" +
+    new Date().toISOString().slice(0, 10) +
+    ".csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
