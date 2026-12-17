@@ -10,11 +10,15 @@ const modelTag =
 const serialTag =
   /(?:^|\s)(?:s\/?n|seri(?:al)?|mac|imei|ean|barcode|barkod|uid|ssid|şifre|password|date|lot|batch)\b\s*[:#.-]?/i;
 const features =
-  /^(?:\d+[- ]?(?:PORTS?|CHANNELS?|BAND|PIN|WAY|PACK|GANG|MP|CH)|WI-?FI|WLAN|LAN|WAN|N\d{2,4}|AC\d{2,4}|AX\d{2,4}|WPA\d?|USB\d*|HDMI\d*|IP\d{2,3}|RJ-?45|H\.26[45]|802\.11\w*|\d+(?:MP|W|V|A|DBI|MBPS|GBPS|MHZ|HZ|GHZ|CH|GB|TB|MM|M|P|X|K|CH))$/i;
+  /^(?:\d+[- ]?(?:PORTS?|CHANNELS?|BAND|PIN|WAY|PACK|GANG|MP|CH)|WI-?FI|WLAN|LAN|WAN|N\d{2,4}|AC\d{2,4}|AX\d{2,4}|WPA\d?|USB\d*|HDMI\d*|IP\d{2,3}|RJ-?45|H\.26[45]|802\.11\w*|\d+(?:\/\d+)*(?:MBPS|GBPS)|\d+(?:MP|W|V|A|DBI|MHZ|HZ|GHZ|CH|GB|TB|MM|M|P|X|K))$/i;
 const typeWord =
   /\b(?:router|switch|kamera\w*|camera|network video recorder|digital video recorder|nvr|dvr|access point|adapt[oö]r|adapter|modem|kablo|mouse|klavye|monit[oö]r|kulakl[iı]k|headphones|mikrofon|microphone|yaz[iı]c[iı]|printer|powerbank|power bank|battery|disk|ssd|hdd|laptop|notebook|repeater|extender|y[oö]nlendirici|telefon|ak[iı]ll[iı] saat|speaker|hub|sens[oö]r|alarm|intercom|kay[iı]t cihaz[iı])\b/i;
 const marketing =
-  /easy setup|kurulum|warranty|garanti|www\.|https?:|made in|üretici|voltage|input|output|power supply|copyright|\d\s*(mbps|gbps|volts?|hz)\b|port\b.*\bport|^wireless wan$|^warning|^caution/i;
+  /easy setup|kurulum|warranty|garanti|www\.|https?:|made in|üretici|[iİ]thalat[çc][ıi]|voltage|input|output|power supply|copyright|\d\s*(volts?|hz)\b|port\b.*\bport|^(?:wireless wan|ideal for\b|warning|caution|plug\s*&\s*play\b)/i;
+const speed = /\d\s*(?:mbps|gbps)\b/i;
+const portHeading = /^\d+\s*-?\s*ports?\b/i;
+const headingPrefix =
+  /^(?:wireless|dual[- ]band|[a-z]{1,2}\d{3,4}|\d+\s*mp|\d+k|\d+\s*ch)\b/i;
 function clean(t: string) {
   return tidy(t)
     .replace(/[‐‑–—−]/g, "-")
@@ -24,9 +28,18 @@ function clean(t: string) {
 function brandPattern(s: string) {
   const safe = s
     .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/[ -]/g, "[ -]?");
+    .replace(/ /g, "\\s+")
+    .replace(/-/g, "[\\s.-]*");
   return new RegExp("(?:^|[^a-zA-Z0-9])(" + safe + ")(?=$|[^a-zA-Z0-9])", "i");
 }
+
+export function labelHeading(lines: ReadLine[]) {
+  return lines
+    .filter(({ text, conf }) => conf >= 62 && !marketing.test(text))
+    .sort((a, b) => a.box.y - b.box.y)
+    .find(({ text }) => portHeading.test(text) || typeWord.test(text));
+}
+
 export function readLabel(
   input: ReadLine[],
   stock: { brand: string; model: string; productName?: string }[] = [],
@@ -39,12 +52,11 @@ export function readLabel(
   const knownModels = new Map(stock.map((p) => [fold(p.model), p]));
   const codes: { value: string; score: number }[] = [],
     marks: { value: string; score: number }[] = [];
-  const names: { value: string; score: number; index: number }[] = [];
-  for (const [index, line] of lines.entries()) {
-    const { text, box, conf } = line,
-      top = 1 - box.y;
+  const names: { value: string; score: number }[] = [];
+  for (const { text, box, conf } of lines) {
+    const top = 1 - box.y;
     const mark = text.match(
-      /^(?:brand|marka|manufacturer)\s*[:#.-]?\s+(.+)$/i,
+      /^(?:brand|marka|manufacturer)(?:\s*[:#.-]\s*|\s+)(.+)$/i,
     )?.[1];
     if (mark && mark.length <= 70)
       marks.push({ value: mark, score: 130 + conf / 5 });
@@ -63,10 +75,10 @@ export function readLabel(
       !features.test(text) &&
       !modelTag.test(text) &&
       !serialTag.test(text) &&
-      /^[\p{L}][\p{L}.&-]{1,23}$/u.test(text) &&
-      conf > 57 &&
-      box.y < 0.42 &&
-      !/^(wireless|setup|model|name|product|code|marka|brand|smart|professional|network|digital|series|outdoor|indoor|video|security|internet|full|ürün)$/i.test(
+      /^\p{L}{4,24}$/u.test(text) &&
+      conf >= 86 &&
+      box.y < 0.24 &&
+      !/^(wireless|setup|model|name|product|code|marka|brand|smart|professional|networks?|basic|gigabit|ethernet|fanless|digital|series|outdoor|indoor|video|security|internet|full|ürün|yıl|litewave)$/i.test(
         text,
       )
     ) {
@@ -82,31 +94,39 @@ export function readLabel(
       const tag = after.match(
         /^[A-Z0-9][A-Z0-9._()+\/-]*(?:\s+(?:[A-Z]*\d[A-Z0-9._/-]*|pro|max|plus|lite|mini|ultra)){0,2}/i,
       )?.[0];
-      if (tag && tag.length >= 2 && /\d/.test(tag))
-        codes.push({ value: tag, score: 215 + conf * 0.2 });
+      if (tag && tag.length >= 2 && /\d/.test(tag) && !features.test(tag))
+        codes.push({ value: tag, score: 140 + conf * 0.4 });
     }
     if (serialTag.test(text) || marketing.test(text)) continue;
+    const title = text.match(
+      /^(?:product name|ürün ad[ıi]|ürün|product|name)(?:\s*[:.-]\s*|\s+)(.+)$/i,
+    );
+    if (title) names.push({ value: title[1], score: 240 });
+    if (speed.test(text)) continue;
     for (const m of text.matchAll(
       /[A-Z0-9][A-Z0-9._()+\/-]{1,53}[A-Z0-9)]/gi,
     )) {
       const token = m[0];
-      if (!/[A-Z]/i.test(token) || !/[0-9]/.test(token) || features.test(token))
+      const inStock = knownModels.has(fold(token));
+      if (
+        !/[A-Z]/i.test(token) ||
+        !/[0-9]/.test(token) ||
+        features.test(token) ||
+        (!inStock && !/\d{2}|^[A-Z]{1,4}\d[A-Z]?$/.test(token))
+      )
         continue;
       const score =
-        conf * 0.42 +
-        top * 16 +
+        conf * 0.47 +
+        top * 10 +
         Math.min(18, token.length * 2) +
         (/[-_/]/.test(token) ? 28 : 0) +
         (text === token ? 18 : 0) +
-        (knownModels.has(fold(token)) ? 40 : 0);
-      if (score >= 58) codes.push({ value: token, score });
+        (inStock ? 14 : 0);
+      if (score >= 62) codes.push({ value: token, score });
     }
-    const title = text.match(
-      /^(?:product name|ürün ad[ıi]|ürün|product|name)\s*[:.-]?\s+(.+)$/i,
-    );
-    if (title) names.push({ value: title[1], index, score: 240 });
   }
-  const model = codes.sort((a, b) => b.score - a.score)[0]?.value || "";
+  const code = codes.sort((a, b) => b.score - a.score)[0];
+  const model = code?.value || "";
   const best = marks.sort((a, b) => b.score - a.score)[0];
   const known = knownModels.get(fold(model));
   const brand = best && best.score >= 58 ? best.value : known?.brand || "";
@@ -115,13 +135,13 @@ export function readLabel(
     if (
       serialTag.test(t) ||
       marketing.test(t) ||
+      (speed.test(t) && !portHeading.test(t)) ||
       modelTag.test(t) ||
       l.conf < 52
     )
       continue;
     if (brand) t = t.replace(brandPattern(brand), " ");
-    if (model && t.toUpperCase().includes(model.toUpperCase()))
-      t = t.split(model).join(" ");
+    if (model) t = t.replace(brandPattern(model), " ");
     t = clean(t);
     if (
       !t ||
@@ -140,9 +160,8 @@ export function readLabel(
             l.box.y - x.box.y < 0.21 &&
             Math.abs(l.box.x - x.box.x) < 0.12 &&
             x.conf > 65 &&
-            /^(?:wireless|dual[- ]band|[a-z]{1,2}\d{3,4}|\d+\s*mp|\d+k|\d+\s*ch)\b/i.test(
-              x.text,
-            ) &&
+            (portHeading.test(x.text) ||
+              (!speed.test(x.text) && headingPrefix.test(x.text))) &&
             !typeWord.test(x.text) &&
             !marketing.test(x.text),
         );
@@ -155,8 +174,12 @@ export function readLabel(
         t = near.text + " " + t;
       names.push({
         value: t,
-        index,
-        score: 130 + l.conf * 0.2 - l.box.y * 25 + Math.min(t.length, 25),
+        score:
+          130 +
+          l.conf * 0.2 -
+          l.box.y * 25 +
+          Math.min(t.length, 25) +
+          (near && t.startsWith(near.text + " ") ? 8 : 0),
       });
     } else if (
       !features.test(t) &&
@@ -169,7 +192,6 @@ export function readLabel(
     ) {
       names.push({
         value: t,
-        index,
         score: l.conf * 0.25 + l.box.h * 120 + 10,
       });
     }
@@ -179,21 +201,14 @@ export function readLabel(
     (known && fold(known.brand) === fold(brand) && known.productName) ||
     name?.value ||
     "";
-  const score =
-    (model ? 75 : 0) +
-    (best?.score && best.score > 100 ? 70 : brand ? 16 : 0) +
-    (name && name.score > 100 ? 50 : 0) +
-    Math.min(
-      60,
-      lines.reduce(
-        (a, l) => a + (l.conf >= 70 ? Math.min(10, l.text.length) : 0),
-        0,
-      ),
-    );
   return {
     brand: brand.slice(0, 80),
     model: model.slice(0, 120),
     productName: productName.slice(0, 160),
-    score,
+    evidence: {
+      brand: brand ? (best?.score ?? 140) : 0,
+      model: code?.score ?? 0,
+      productName: name?.score ?? 0,
+    },
   };
 }

@@ -12,10 +12,15 @@ function canvas(w: number, h: number) {
 }
 const ctx = (c: HTMLCanvasElement) =>
   c.getContext("2d", { willReadFrequently: true })!;
-export function crop(c: HTMLCanvasElement, r: Rect = full, size = 1800) {
+export function crop(
+  c: HTMLCanvasElement,
+  r: Rect = full,
+  size = 1800,
+  maxScale = 1,
+) {
   const w = r.w * c.width,
     h = r.h * c.height,
-    scale = Math.min(1, size / Math.max(w, h));
+    scale = Math.min(maxScale, size / Math.max(w, h));
   const out = canvas(w * scale, h * scale),
     gc = ctx(out);
   gc.imageSmoothingQuality = "high";

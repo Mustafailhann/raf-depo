@@ -1,14 +1,14 @@
 # Raf | Depo takibi
 
-Her fiziksel cihaz için benzersiz barkod veya seri numarası kullanılır. Aynı marka ve modeldeki tüm cihazlar tek stok satırında sayılır. Ürün kutusunda her cihaz için aynı olan bir ürün kodu varsa cihazın kendi seri numarasını okutun.
+Aynı marka ve modeldeki cihazlar tek stok satırında sayılır. Ortak ürün barkodu her okutmada 1 adet ekler. Cihaza özel seri numaraları birer kez kaydedilir.
 
 ## İlk kayıt
 
 1. **Stok girişi** ekranında **Fotoğraftan ekle** düğmesine dokunun. **Fotoğraf çek** ile tek kutunun ön yüzünü çekin veya **Fotoğraf seç** ile galeriden bir görüntü alın. Model kodunun okunabildiği, parlamayan bir açı seçin.
 2. Ürün adı, marka ve model alanları okunan yazılarla doldurulur. Metinleri kontrol edin ve gerekirse düzenleyin. **Kırp** ile çerçeveyi ya da köşelerini sürükleyerek görseli düzeltin. Görselin tamamının kaydedilmesini istemiyorsanız önizlemeyi inceleyin. Kutunun sınırı veya ürün doğru ayrıştırılamazsa görüntünün büyük bir kısmı seçilebilir.
-3. **Cihaz barkodları** alanındaki kamera simgesiyle seri numarasını okutun. Bilgisayarda okuyucuyu kullanabilir veya kodu elle girip Enter tuşuna basabilirsiniz. Aynı modelden birden fazla cihaz varsa bu alana en fazla 50 benzersiz barkod eklenebilir.
+3. **Cihaz barkodları** alanındaki kamera simgesiyle barkodu okutun. Bilgisayarda okuyucuyu kullanabilir veya kodu elle girip Enter tuşuna basabilirsiniz. En fazla 50 adet eklenebilir. **Otomatik** seçeneği geçerli EAN, UPC ve diğer GTIN kodlarını ortak ürün barkodu olarak sayar. Yeni bir kod için **Ortak ürün barkodu** ya da **Cihaza özel seri numarası** türünü de seçebilirsiniz.
 4. İsterseniz rafı girin. **Stoğa ekle** ile kaydedin. Tekrar aynı ürünü kaydetmek için stok satırını açıp **Barkod ekle** düğmesini kullanın. Aynı modeli yeniden fotoğraflamanız gerekmez. Model detayında fotoğrafa dokunarak büyütebilirsiniz.
-5. Önce barkod kullanmak için giriş ekranında **Barkod tara** seçeneği vardır. Kayıtlı modelleri seçebilir, yeni modelde fotoğraf çekebilir veya bilgileri elle yazabilirsiniz.
+5. Giriş ekranındaki **Barkod tara** seçeneği, kayıtlı bir ortak ürün barkodunu okutunca adedi 1 artırır. Yeni barkod için mevcut modeli seçebilir, fotoğraf çekebilir veya bilgileri elle yazabilirsiniz.
 
 **Sorgula** cihazın mevcut durumunu gösterir. **Stok çıkışı** onay ister. Geri gelen cihaz aynı kodla yeniden stoğa alınabilir. Stokta bulunan bir cihazın rafı, markası veya modeli cihaz detayından düzeltilebilir.
 
@@ -24,7 +24,7 @@ Her fiziksel cihaz için benzersiz barkod veya seri numarası kullanılır. Ayn�
 
 ## Yerel geliştirme
 
-Node.js 24 ve npm ile çalışır. Ana dizinde aşağıdaki komutları sırayla çalıştırın. Boş geliştirme veritabanında iki SQL dosyasını sırayla uygulayın. Önceki sürümden geçiş yapıyorsanız yalnızca uygulanmamış dosyayı çalıştırın.
+Node.js 24 ve npm ile çalışır. Ana dizinde aşağıdaki komutları sırayla çalıştırın. Boş geliştirme veritabanında SQL dosyalarını sırayla uygulayın. Önceki sürümden geçiş yapıyorsanız yalnızca uygulanmamış dosyaları çalıştırın.
 
 ```sh
 npm ci
@@ -32,6 +32,7 @@ node --import tsx --test tests/*.test.mjs
 npm run build
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_fair_timeslip.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_good_vulture.sql
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_spotty_nebula.sql
 npm run dev -- --hostname 127.0.0.1
 ```
 

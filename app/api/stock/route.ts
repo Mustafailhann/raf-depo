@@ -3,7 +3,15 @@ import { productImageKey, jpegBytes } from "@/db/photos";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { getDb } from "@/db";
 import { movements as log } from "@/db/schema";
-import { batchLimit, tidy, validCode, modelKey } from "@/lib/stock";
+import {
+  batchLimit,
+  isRetailBarcode,
+  isSharedBarcode,
+  modelKey,
+  stockQuantity,
+  tidy,
+  validCode,
+} from "@/lib/stock";
 import { and, eq, gt, asc, inArray, max } from "drizzle-orm";
 import { z } from "zod";
 
@@ -43,6 +51,8 @@ const requestSchema = z.object({
       z.object({
         code: z.string().trim().refine(validCode),
         version: z.number().int().min(0),
+        count: z.number().int().min(1).max(batchLimit).default(1),
+        sharedBarcode: z.boolean().optional(),
       }),
     )
     .min(1)
@@ -73,8 +83,10 @@ export async function POST(req: Request) {
   const codes = items.map((i) => i.code);
   if (new Set(codes).size !== codes.length)
     return failure("Aynı barkod iki kez eklenemez.");
-  if (kind !== "in" && items.length > 1)
+  if (kind !== "in" && (items.length > 1 || items[0].count !== 1))
     return failure("Tek bir barkod seçin.");
+  if (items.reduce((sum, item) => sum + item.count, 0) > batchLimit)
+    return failure("Bir girişte en fazla " + batchLimit + " cihaz kaydedebilirsiniz.");
   const db = getDb(),
     owner = user.userId;
   // SQLite's single max aggregate selects all bare fields from that same row.
@@ -86,6 +98,8 @@ export async function POST(req: Request) {
       model: log.model,
       kind: log.kind,
       shelf: log.shelf,
+      quantity: log.quantity,
+      sharedBarcode: log.sharedBarcode,
     })
     .from(log)
     .where(and(eq(log.owner, owner), inArray(log.code, codes)))
@@ -96,16 +110,26 @@ export async function POST(req: Request) {
       "Stok başka bir işlemle değişti. Güncel kaydı kontrol edip yeniden deneyin.",
       409,
     );
+  const quantities = new Map<string, { quantity: number; sharedBarcode: boolean }>();
   for (const item of items) {
     const last = previous.get(item.code);
     if ((last?.version ?? 0) !== item.version) return conflict();
+    const quantity = stockQuantity(last);
+    const sharedBarcode = last
+      ? isSharedBarcode(last)
+      : (item.sharedBarcode ?? isRetailBarcode(item.code));
     if (kind === "in") {
-      if (last && last.kind !== "out")
-        return failure("Bu barkod zaten stokta.", 409);
       if (last && modelKey(last) !== modelKey({ brand, model }))
         return failure("Bu barkod başka bir modele kayıtlı.", 409);
-    } else if (!last || last.kind === "out")
+      if (!sharedBarcode && (quantity > 0 || item.count > 1))
+        return failure("Bu seri numarası stokta yalnızca bir kez kullanılabilir.", 409);
+      if (sharedBarcode && quantity > 0 && last?.shelf && shelf && last.shelf !== shelf)
+        return failure("Bu ortak barkod " + last.shelf + " rafında kayıtlı.", 409);
+    } else if (!last || quantity === 0)
       return failure("Barkod stokta bulunamadı.", 409);
+    const next = kind === "in" ? quantity + item.count : kind === "out" ? quantity - 1 : quantity;
+    if (!Number.isSafeInteger(next)) return failure("Stok adedi sınırı aşıldı.");
+    quantities.set(item.code, { quantity: next, sharedBarcode });
   }
   const { photo, productName } = result.data;
   if (kind === "out" && (photo !== undefined || productName !== undefined))
@@ -128,16 +152,21 @@ export async function POST(req: Request) {
   const time = Date.now();
   const statements = items.map(({ code, version }, i) => {
     const old = previous.get(code);
+    const next = quantities.get(code)!;
     return db.insert(log).values({
       owner,
       code,
       kind,
       time,
       version: version + 1,
+      ...next,
       ...(i === 0 ? { productName: productName ?? null, photoId } : {}),
       brand: old && kind !== "edit" ? old.brand : brand,
       model: old && kind !== "edit" ? old.model : model,
-      shelf: old && kind === "out" ? old.shelf : shelf,
+      shelf:
+        old && (kind === "out" || (kind === "in" && stockQuantity(old) > 0 && old.shelf))
+          ? old.shelf
+          : shelf,
     });
   });
   try {

@@ -1,6 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { currentStock, modelKey, csvField, validCode } from "../lib/stock.ts";
+import {
+  countBarcodes,
+  csvField,
+  currentStock,
+  isRetailBarcode,
+  isSharedBarcode,
+  modelKey,
+  stockQuantity,
+  validCode,
+} from "../lib/stock.ts";
 
 function scan(id, code, overrides = {}) {
   return {
@@ -51,4 +60,21 @@ test("Barkod metindir, farklı baştaki sıfırlar korunur", () => {
   assert(!validCode(""));
   assert(!validCode("abc\n123"));
   assert.equal(csvField("=1+2"), '"\'=1+2"');
+});
+test("Kayıtlı ürün barkoduna ikinci ürün eklenir ve tek tek çıkış yapılır", () => {
+  const code = "6935364085476";
+  const legacy = scan(1, code);
+  assert.equal(stockQuantity(legacy), 1);
+  assert(isSharedBarcode(legacy));
+  assert(!isRetailBarcode("6935364085475"));
+  assert(!isSharedBarcode({ ...legacy, sharedBarcode: false }));
+  const events = [legacy, scan(2, code, { version: 2, quantity: 2 })];
+  const total = () => currentStock(events).list[0].count;
+  assert.equal(total(), 2);
+  assert.equal(currentStock(events).list[0].devices.length, 1);
+  events.push(scan(3, code, { version: 3, kind: "out", quantity: 1 }));
+  assert.equal(total(), 1);
+  events.push(scan(4, code, { version: 4, kind: "out", quantity: 0 }));
+  assert.equal(total(), 0);
+  assert.deepEqual([...countBarcodes([code, "SN-01", code])], [[code, 2], ["SN-01", 1]]);
 });

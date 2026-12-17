@@ -24,6 +24,31 @@ export function modelKey({ brand, model }: Product) {
 export function validCode(s: string) {
   return s.length > 0 && s.length <= 180 && !/[\x00-\x1f\x7f]/u.test(s);
 }
+
+export function isRetailBarcode(code: string) {
+  if (!/^\d+$/.test(code) || ![8, 12, 13, 14].includes(code.length))
+    return false;
+  let sum = 0;
+  for (let i = code.length - 2, weight = 3; i >= 0; i--, weight = 4 - weight)
+    sum += Number(code[i]) * weight;
+  return (10 - (sum % 10)) % 10 === Number(code.at(-1));
+}
+
+export function isSharedBarcode(m: Pick<Movement, "code" | "sharedBarcode">) {
+  return m.sharedBarcode ?? isRetailBarcode(m.code);
+}
+
+export function stockQuantity(m?: Pick<Movement, "kind" | "quantity">) {
+  if (!m) return 0;
+  return m.quantity ?? (m.kind === "out" ? 0 : 1);
+}
+
+export function countBarcodes(codes: string[]) {
+  const counts = new Map<string, number>();
+  for (const code of codes) counts.set(code, (counts.get(code) ?? 0) + 1);
+  return counts;
+}
+
 export function currentStock(log: Movement[]) {
   const units = new Map<string, Movement>();
   const products = new Map<string, StockGroup>();
@@ -58,8 +83,9 @@ export function currentStock(log: Movement[]) {
     }
     g.updated = Math.max(g.updated, m.id);
     g.devices.push(m);
-    if (m.kind !== "out") {
-      g.count++;
+    const quantity = stockQuantity(m);
+    if (quantity > 0) {
+      g.count += quantity;
       if (m.shelf && !g.shelves.includes(m.shelf)) g.shelves.push(m.shelf);
     }
   }

@@ -24,9 +24,13 @@ import { PhotoInput, ProductTile, photoUrl } from "./photo-ui";
 import { QRCodeSVG } from "qrcode.react";
 import {
   batchLimit,
+  countBarcodes,
   currentStock,
+  isRetailBarcode,
+  isSharedBarcode,
   matches,
   modelKey,
+  stockQuantity,
   tidy,
   validCode,
   type Movement,
@@ -42,7 +46,7 @@ export type Change = {
   brand: string;
   model: string;
   shelf: string;
-  items: { code: string; version: number }[];
+  items: { code: string; version: number; count?: number; sharedBarcode?: boolean }[];
 };
 export type Catalog = ReturnType<typeof currentStock>;
 export const labels = {
@@ -329,7 +333,7 @@ export function Help({ demo, phone }: { demo: () => void; phone: () => void }) {
           <h3>İlk cihazı kaydedin</h3>
           <p>
             “Fotoğraftan ekle” ile kutunun ön yüzünü çekin. Ürün görselini ve
-            okunan alanları kontrol edin. Her cihazın kendi barkodunu okutun,
+            okunan alanları kontrol edin. Kutunun barkodunu okutun,
             ardından “Stoğa ekle”yi seçin. Okuyucunuz klavye gibi çalışıyorsa F2
             ile barkod alanına geçin ve kodu Enter ile gönderin.
           </p>
@@ -340,9 +344,9 @@ export function Help({ demo, phone }: { demo: () => void; phone: () => void }) {
         <div>
           <h3>Aynı modelden birden fazla cihaz</h3>
           <p>
-            Ürün satırına dokunup “Barkod ekle”yi seçin. Her cihazın seri
-            numarasını ayrı okutun. Bir işlemde en fazla {batchLimit} cihaz
-            ekleyebilirsiniz. Aynı kod stokta iki kez sayılamaz.
+            Ortak ürün barkodunu her kutu için bir kez okutun. Kayıtlı bir ortak
+            barkodu stok girişinde okutmak 1 adet ekler. Seri numaralarını
+            ayrı ayrı okutun. Bir işlemde en fazla {batchLimit} adet ekleyebilirsiniz.
           </p>
         </div>
       </section>
@@ -454,6 +458,7 @@ export function ModelForm({
   const [tag, setTag] = useState(""),
     [codes, setCodes] = useState<string[]>(initialCode ? [initialCode] : []),
     [warn, setWarn] = useState("");
+  const [barcodeMode, setBarcodeMode] = useState<"auto" | "shared" | "serial">("auto");
   const field = useRef<HTMLInputElement>(null);
   const problem = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -483,14 +488,20 @@ export function ModelForm({
     setModel(result.model || (edit?.model ?? ""));
     setProductName(result.productName || (original?.productName ?? ""));
   }
+  function sharesBarcode(code: string) {
+    const saved = all.units.get(code);
+    if (saved) return isSharedBarcode(saved);
+    return barcodeMode === "auto" ? isRetailBarcode(code) : barcodeMode === "shared";
+  }
   function check(c: string, arr: string[]) {
     if (!validCode(c))
       return "Geçerli bir barkod girin (en fazla 180 karakter).";
-    if (arr.includes(c)) return "Bu barkod zaten listede. Adet değişmedi.";
+    if (!sharesBarcode(c) && arr.includes(c))
+      return "Bu seri numarası zaten listede. Adet değişmedi.";
     if (arr.length >= batchLimit)
       return "Bu girişte en fazla " + batchLimit + " cihaz kaydedebilirsiniz.";
     const unit = all.units.get(c);
-    if (unit && unit.kind !== "out")
+    if (unit && !isSharedBarcode(unit) && stockQuantity(unit) > 0)
       return c + " zaten stokta (" + unit.brand + " " + unit.model + ").";
     if (unit && modelKey(unit) !== modelKey(group))
       return (
@@ -551,8 +562,10 @@ export function ModelForm({
       shelf: tidy(shelf),
       items: edit
         ? [{ code: edit.code, version: edit.version }]
-        : pending.map((code) => ({
+        : Array.from(countBarcodes(pending), ([code, count]) => ({
             code,
+            count,
+            sharedBarcode: sharesBarcode(code),
             version: all.units.get(code)?.version || 0,
           })),
     });
@@ -681,12 +694,33 @@ export function ModelForm({
         </p>
       )}
       {edit ? (
-        <div className="codebox">
-          <Barcode />
-          <span>{edit.code}</span>
-        </div>
+        <>
+          <div className="codebox">
+            <Barcode />
+            <span>{edit.code}</span>
+          </div>
+          {isSharedBarcode(edit) && stockQuantity(edit) > 1 && (
+            <p className="small">Bilgiler bu barkoddaki {stockQuantity(edit)} ürün için güncellenecek.</p>
+          )}
+        </>
       ) : (
         <>
+          <label className="formlabel">
+            Yeni barkod türü
+            <select
+              disabled={busy || scanning}
+              value={barcodeMode}
+              onChange={(event) => {
+                const mode = event.currentTarget.value;
+                setBarcodeMode(mode === "shared" || mode === "serial" ? mode : "auto");
+                setWarn("");
+              }}
+            >
+              <option value="auto">Otomatik</option>
+              <option value="shared">Ortak ürün barkodu</option>
+              <option value="serial">Cihaza özel seri numarası</option>
+            </select>
+          </label>
           <div className="stack smallgap serials">
             <div className="labelrow">
               Cihaz barkodları{" "}
@@ -696,14 +730,16 @@ export function ModelForm({
             </div>
             {codes.length > 0 && (
               <div className="tokens">
-                {codes.map((c) => (
+                {Array.from(countBarcodes(codes), ([c, count]) => (
                   <span key={c}>
                     {c}
+                    {count > 1 && " × " + count}
                     <button
                       type="button"
                       aria-label={c + " kodunu kaldır"}
                       onClick={() => {
-                        setCodes(codes.filter((n) => n !== c));
+                        const index = codes.lastIndexOf(c);
+                        setCodes(codes.filter((_, i) => i !== index));
                         setWarn("");
                       }}
                     >
@@ -725,7 +761,7 @@ export function ModelForm({
               initial={true}
             />
             <p className="small">
-              Her cihazın benzersiz barkodunu veya seri numarasını okutun.
+              Her ortak ürün barkodu okuması 1 adet ekler. Seri numaraları tekil kaydedilir.
             </p>
           </div>
         </>
@@ -770,8 +806,9 @@ export function ModelDetail({
   const [expanded, expand] = useState(false);
   const [search, setSearch] = useState(""),
     [showOut, setShowOut] = useState(group.count === 0);
+  const outCount = group.devices.filter((m) => stockQuantity(m) === 0).length;
   const rows = group.devices.filter(
-    (m) => matches(m, search) && (showOut || m.kind !== "out"),
+    (m) => matches(m, search) && (showOut || stockQuantity(m) > 0),
   );
   return (
     <div className="stack">
@@ -810,14 +847,14 @@ export function ModelDetail({
         </button>
       )}
       <SearchBox value={search} change={setSearch} hint="Barkod veya raf ara" />
-      {group.count < group.devices.length && (
+      {outCount > 0 && (
         <label className="check">
           <input
             type="checkbox"
             checked={showOut}
             onChange={(e) => setShowOut(e.target.checked)}
           />
-          Çıkış yapılanları göster ({group.devices.length - group.count})
+          Stokta olmayan barkodları göster ({outCount})
         </label>
       )}
       <div className="devices">
@@ -832,8 +869,12 @@ export function ModelDetail({
                 {fmt(m.time)}
               </small>
             </div>
-            <span className={"status " + (m.kind === "out" ? "out" : "in")}>
-              {m.kind === "out" ? "Çıkış yapıldı" : "Stokta"}
+            <span className={"status " + (stockQuantity(m) === 0 ? "out" : "in")}>
+              {stockQuantity(m) === 0
+                ? "Stokta yok"
+                : isSharedBarcode(m)
+                  ? stockQuantity(m) + " adet"
+                  : "Stokta"}
             </span>
             <ChevronRight />
           </button>
@@ -865,7 +906,9 @@ export function Unit({
   act: (c: Change) => void;
   busy: boolean;
 }) {
-  const out = m.kind === "out";
+  const quantity = stockQuantity(m);
+  const out = quantity === 0;
+  const shared = isSharedBarcode(m);
   const entries = log.filter((row) => row.code === m.code).reverse();
   const [confirm, setConfirm] = useState(false);
   return (
@@ -873,7 +916,9 @@ export function Unit({
       {dup && (
         <div className="warning" role="alert">
           {out
-            ? "Bu cihazın çıkışı zaten yapılmış."
+            ? shared
+              ? "Bu barkodda çıkış yapılabilecek ürün kalmadı."
+              : "Bu cihazın çıkışı zaten yapılmış."
             : "Bu barkod zaten stokta. Adet değişmedi."}
         </div>
       )}
@@ -883,7 +928,7 @@ export function Unit({
           {m.code}
         </b>
         <span className={"status " + (out ? "out" : "in")}>
-          {out ? "Çıkış yapıldı" : "Stokta"}
+          {out ? "Stokta yok" : shared ? quantity + " adet stokta" : "Stokta"}
         </span>
       </div>
       <button className="modelhero" onClick={view}>
@@ -919,6 +964,7 @@ export function Unit({
               <span>
                 {x.brand} · {x.model}
                 {x.shelf ? " · " + x.shelf : ""}
+                {isSharedBarcode(x) ? " · Stok " + stockQuantity(x) + " adet" : ""}
               </span>
             </div>
           ))}
@@ -937,7 +983,7 @@ export function Unit({
           ) : (
             <>
               <PackageMinus />
-              Çıkış yap
+              {shared ? "1 adet çıkar" : "Çıkış yap"}
             </>
           )}
         </button>
@@ -959,12 +1005,18 @@ export function Confirm({
   detail?: boolean;
   back: () => void;
 }) {
-  const out = m.kind === "out";
+  const out = stockQuantity(m) === 0;
   return (
     <div className="stack">
       <p>
         <strong>{m.code}</strong> kodlu {m.brand} {m.model}{" "}
-        {out ? "stoğa geri alınacak." : "stoktan düşülecek."}
+        {isSharedBarcode(m)
+          ? out
+            ? "üründen 1 adet eklenecek."
+            : "üründen 1 adet çıkarılacak."
+          : out
+            ? "stoğa geri alınacak."
+            : "stoktan düşülecek."}
       </p>
       <div className="actions">
         <button className="btn outline" disabled={busy} onClick={back}>
@@ -1021,8 +1073,8 @@ export function exportCsv(
           g.model,
           g.count,
           g.devices
-            .filter((m) => m.kind !== "out")
-            .map((m) => m.code)
+            .filter((m) => stockQuantity(m) > 0)
+            .map((m) => isSharedBarcode(m) ? m.code + " × " + stockQuantity(m) : m.code)
             .join(" | "),
           g.shelves.join(" | "),
         ]),

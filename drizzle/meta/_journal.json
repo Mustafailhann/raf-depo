@@ -15,6 +15,13 @@
       "when": 1797432732068,
       "tag": "0001_good_vulture",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797518474458,
+      "tag": "0002_spotty_nebula",
+      "breakpoints": true
     }
   ]
 }

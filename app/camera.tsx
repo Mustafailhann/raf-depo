@@ -54,6 +54,10 @@ export default function CameraPanel({
   useEffect(() => {
     if (options.length) return;
     const el = video.current!;
+    if (!window.isSecureContext) {
+      setError("Canlı barkod taraması için Raf’ın HTTPS adresini açın.");
+      return;
+    }
     let ended = false,
       stream: MediaStream | undefined,
       timer: number;

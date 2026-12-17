@@ -289,6 +289,7 @@ export function PhotoInput({
   const [preview, setPreview] = useState<Preview | null>(null),
     [status, setStatus] = useState(""),
     [message, setMessage] = useState("");
+  const [scannedText, setScannedText] = useState("");
   const [capture, setCapture] = useState(false),
     [adjust, setAdjust] = useState(false),
     [replace, setReplace] = useState(false);
@@ -331,6 +332,7 @@ export function PhotoInput({
       );
       if (controller.signal.aborted) return;
       setPreview({ source: result.source, rect: result.rect });
+      setScannedText(result.text);
       setReplace(false);
       change(jpeg(result.source, result.rect));
       const { brand, model, productName } = result.profile;
@@ -447,6 +449,7 @@ export function PhotoInput({
               onClick={() => {
                 change("");
                 setPreview(null);
+                setScannedText("");
                 setMessage("");
               }}
             >
@@ -495,6 +498,17 @@ export function PhotoInput({
             </button>
           </div>
         </>
+      )}
+      {!status && !capture && !adjust && !replace && scannedText && (
+        <details className="scanDetails">
+          <summary>Ürün bilgileri</summary>
+          <textarea
+            aria-label="Fotoğraftan okunan metin"
+            readOnly
+            rows={5}
+            value={scannedText}
+          />
+        </details>
       )}
       {!status && !capture && !adjust && message && (
         <p role="status" className="small readmessage">

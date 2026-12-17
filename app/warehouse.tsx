@@ -24,6 +24,8 @@ import {
 } from "lucide-react";
 import {
   currentStock,
+  isSharedBarcode,
+  stockQuantity,
   validCode,
   matches,
   type Movement,
@@ -220,7 +222,7 @@ export default function Warehouse() {
       scanner.current?.focus();
       return;
     }
-    if (loading || busy || panel) return;
+    if (loading || busy || saving.current || panel) return;
     setValue("");
     setProblem("");
     if (syncError || (mode !== "in" && Date.now() - lastSync.current > 3000)) {
@@ -239,7 +241,15 @@ export default function Warehouse() {
         mode === "in" ? { type: "new", code } : { type: "missing", code },
       );
     if (mode === "find") return openUnit(m);
-    if ((mode === "in") === (m.kind !== "out"))
+    if (mode === "in" && isSharedBarcode(m))
+      return save({
+        kind: "in",
+        brand: m.brand,
+        model: m.model,
+        shelf: m.shelf,
+        items: [{ code: m.code, version: m.version }],
+      });
+    if ((mode === "in") === (stockQuantity(m) > 0))
       return open({ type: "unit", code, dup: true });
     open({ type: "confirm", m });
   }
@@ -277,8 +287,8 @@ export default function Warehouse() {
               " · " +
               (c.kind === "edit"
                 ? "Kayıt güncellendi"
-                : c.items.length +
-                  " cihaz " +
+                : c.items.reduce((sum, item) => sum + (item.count ?? 1), 0) +
+                  " adet " +
                   (c.kind === "in" ? "eklendi" : "çıkarıldı")) +
               " · Stok " +
               n +
@@ -336,9 +346,9 @@ export default function Warehouse() {
       : panel?.type === "group"
         ? "Model detayları"
         : panel?.type === "unit"
-          ? "Cihaz detayları"
+          ? device && isSharedBarcode(device) ? "Ürün barkodu detayları" : "Cihaz detayları"
           : panel?.type === "confirm"
-            ? panel.m.kind === "out"
+            ? stockQuantity(panel.m) === 0
               ? "Stoğa geri al"
               : "Stok çıkışı"
             : panel?.type === "phone"
