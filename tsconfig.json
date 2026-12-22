@@ -48,6 +48,11 @@
     ".wrangler",
     ".sites-runtime",
     "outputs",
-    "work"
+    "work",
+    "worker",
+    "scripts/vite",
+    "scripts/connector-preview",
+    "vite.config.ts",
+    "drizzle.config.ts"
   ]
 }

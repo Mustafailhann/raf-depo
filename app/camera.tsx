@@ -1,6 +1,9 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import { ImagePlus, ScanLine, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, ImagePlus, ScanLine, TriangleAlert, Undo2 } from "lucide-react";
+import { batchLimit } from "@/lib/stock";
+import { scanSequence } from "@/lib/scan-sequence";
+import { notifyScan, releaseScanFeedback } from "./scan-feedback";
 
 let readerPromise: Promise<typeof import("zxing-wasm/reader")> | undefined;
 function getReader() {
@@ -32,8 +35,15 @@ async function codes(img: ImageData | Blob) {
 export default function CameraPanel({
   found,
   close,
+  batch,
 }: {
-  found: (s: string) => void;
+  batch?: {
+    codes: string[];
+    product: string;
+    undo: () => void;
+    finish: () => void;
+  };
+  found: (s: string) => string | void;
   close: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null),
@@ -42,22 +52,42 @@ export default function CameraPanel({
     [hint, setHint] = useState("Kamera açılıyor…"),
     [options, setOptions] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const finished = useRef(false),
-    onFound = useRef(found);
-  onFound.current = found;
-  function choose(list: string[]) {
-    if (finished.current || !list.length) return;
-    finished.current = true;
-    if (list.length === 1) onFound.current(list[0]);
-    else setOptions(list);
-  }
+  const [notice, setNotice] = useState("");
+  const [rejected, setRejected] = useState(false);
+  const continuous = !!batch;
+  const full = !!batch && batch.codes.length >= batchLimit;
+  const finished = useRef(false);
+  const onFound = useRef(found);
+  const readingPhoto = useRef(false);
+  const sequence = useRef(scanSequence());
   useEffect(() => {
-    if (options.length) return;
+    onFound.current = found;
+  }, [found]);
+  useEffect(() => {
+    if (continuous) return releaseScanFeedback;
+  }, [continuous]);
+  const accept = useCallback(
+    (code: string) => {
+      const problem = onFound.current(code);
+      if (!continuous) return;
+      setRejected(!!problem);
+      setNotice(problem || code + " eklendi.");
+      if (!problem) notifyScan();
+    },
+    [continuous],
+  );
+  const choose = useCallback(
+    (list: string[]) => {
+      if (finished.current || !list.length || full) return;
+      if (!continuous) finished.current = true;
+      if (list.length === 1) accept(list[0]);
+      else setOptions(list);
+    },
+    [accept, continuous, full],
+  );
+  useEffect(() => {
+    if (options.length || full || error) return;
     const el = video.current!;
-    if (!window.isSecureContext) {
-      setError("Canlı barkod taraması için Raf’ın HTTPS adresini açın.");
-      return;
-    }
     let ended = false,
       stream: MediaStream | undefined,
       timer: number;
@@ -87,9 +117,11 @@ export default function CameraPanel({
         stop();
         if (!ended)
           setError(
-            e instanceof DOMException && e.name === "NotAllowedError"
-              ? "Kamera izni kapalı. Tarayıcı ayarlarından kameraya izin verin veya fotoğraf seçin."
-              : "Kamera açılamadı. Fotoğraf seçin veya kodu elle girin.",
+            !window.isSecureContext
+              ? "Canlı barkod taraması için Logos Tech’in HTTPS adresini açın."
+              : e instanceof DOMException && e.name === "NotAllowedError"
+                ? "Kamera izni kapalı. Tarayıcı ayarlarından kameraya izin verin veya fotoğraf seçin."
+                : "Kamera açılamadı. Fotoğraf seçin veya kodu elle girin.",
           );
         return;
       }
@@ -99,7 +131,7 @@ export default function CameraPanel({
       async function scan() {
         if (ended || finished.current) return;
         try {
-          if (el.readyState >= 2 && !document.hidden) {
+          if (el.readyState >= 2 && !document.hidden && !readingPhoto.current) {
             const w = el.videoWidth,
               h = el.videoHeight;
             const ratio = Math.min(w / h, 1.65),
@@ -121,9 +153,20 @@ export default function CameraPanel({
             const list = await codes(
               context.getImageData(0, 0, cv.width, cv.height),
             );
-            if (!ended && list.length) {
-              choose(list);
-              return;
+            if (!ended && !readingPhoto.current && !document.hidden) {
+              if (!continuous && list.length) {
+                choose(list);
+                return;
+              }
+              if (continuous) {
+                const next = sequence.current(list, performance.now());
+                if (next) accept(next);
+                setHint(
+                  list.length > 1
+                    ? "Birden fazla kod görünüyor. Tek barkodu kadraja alın."
+                    : "Tek seferde bir barkod gösterin. Aynı kod için önce kadrajı boşaltın.",
+                );
+              }
             }
           }
         } catch {
@@ -144,16 +187,19 @@ export default function CameraPanel({
       clearTimeout(timer);
       stop();
     };
-  }, [options]);
+  }, [options, continuous, full, accept, choose, error]);
   async function photo(blob: File) {
+    readingPhoto.current = true;
     setBusy(true);
     try {
       const list = await codes(blob);
+      if (!file.current) return;
       if (list.length) choose(list);
       else setHint("Barkod bulunamadı. Daha net bir fotoğraf seçin.");
     } catch {
       setHint("Bu fotoğraf okunamadı. JPG veya PNG deneyin.");
     } finally {
+      readingPhoto.current = false;
       setBusy(false);
       if (file.current) file.current.value = "";
     }
@@ -166,16 +212,41 @@ export default function CameraPanel({
           <button
             className="btn outline code"
             key={s}
-            onClick={() => onFound.current(s)}
+            onClick={() => {
+              if (continuous) setOptions([]);
+              accept(s);
+            }}
           >
             {s}
           </button>
         ))}
+        {continuous && (
+          <button className="btn outline" onClick={() => setOptions([])}>
+            Taramaya dön
+          </button>
+        )}
       </div>
     );
   return (
     <div className="stack">
-      {error ? (
+      {batch && (
+        <div className="batchHeading">
+          <div>
+            <strong>Seri barkod okuma</strong>
+            <p className="small">
+              {batch.product || "Aynı modele ait barkodları okutun."}
+            </p>
+          </div>
+          <strong aria-live="polite">
+            {batch.codes.length} / {batchLimit}
+          </strong>
+        </div>
+      )}
+      {full ? (
+        <p className="info">
+          50 adet sınırına ulaştınız. Kaydı tamamlayabilirsiniz.
+        </p>
+      ) : error ? (
         <div className="warning">
           <TriangleAlert />
           {error}
@@ -188,12 +259,37 @@ export default function CameraPanel({
           </div>
         </div>
       )}
-      {(!error ||
-        hint.startsWith("Barkod bulunamadı") ||
-        hint.startsWith("Bu fotoğraf")) && (
-        <p role="status" className="center small">
-          {hint}
-        </p>
+      {!full &&
+        (!error ||
+          hint.startsWith("Barkod bulunamadı") ||
+          hint.startsWith("Bu fotoğraf")) && (
+          <p role="status" className="center small">
+            {hint}
+          </p>
+        )}
+      {batch && (
+        <div className="batchResult">
+          <span role="status" className={rejected ? "batchError" : ""}>
+            {notice ||
+              (batch.codes.length
+                ? "Son kod · " + batch.codes.at(-1)
+                : "İlk barkod bekleniyor")}
+          </span>
+          {!!batch.codes.length && (
+            <button
+              className="textbtn"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                batch.undo();
+                setNotice("");
+                setRejected(false);
+              }}
+            >
+              <Undo2 /> Geri al
+            </button>
+          )}
+        </div>
       )}
       <div className="split">
         <input
@@ -210,17 +306,38 @@ export default function CameraPanel({
         <button
           type="button"
           className="btn outline"
-          disabled={busy}
+          disabled={busy || full}
           onClick={() => file.current?.click()}
         >
           <ImagePlus />
           {busy ? "Okunuyor…" : "Fotoğraf seç"}
         </button>
-        <button type="button" className="btn primary" onClick={close}>
+        <button
+          type="button"
+          className={batch ? "btn outline" : "btn primary"}
+          onClick={close}
+        >
           <ScanLine />
-          Elle gir
+          {batch ? "Forma dön" : "Elle gir"}
         </button>
       </div>
+      {batch && (
+        <>
+          <p className="small center">
+            {batch.product
+              ? "Bitir ile listedeki tüm barkodlar stoğa eklenecek."
+              : "Bitir ile ürün bilgilerini tamamlayıp kaydedebilirsiniz."}
+          </p>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={busy || !batch.codes.length}
+            onClick={batch.finish}
+          >
+            <Check /> Bitir
+          </button>
+        </>
+      )}
     </div>
   );
 }

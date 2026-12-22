@@ -1,7 +1,7 @@
-import { requireChatGPTUser } from "./chatgpt-auth";
+import { requireWarehouseSession } from "./auth";
 import Warehouse from "./warehouse";
 export const dynamic = "force-dynamic";
 export default async function Page() {
-  await requireChatGPTUser("/");
-  return <Warehouse />;
+  const session = await requireWarehouseSession();
+  return <Warehouse publicAccess={session.publicAccess} />;
 }

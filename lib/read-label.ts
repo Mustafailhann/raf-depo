@@ -1,8 +1,9 @@
 import type { ReadLine } from "./box-image";
 import { fold, tidy } from "./stock";
+import { isSpecification, nonIdentity, withoutSpecs } from "./package-details";
 
 const tech =
-  "Everest|Hikvision|HiLook|Dahua|Imou|Uniview|EZVIZ|TP-Link|Tapo|Mercusys|Ubiquiti|Zyxel|ASUS|D-Link|MikroTik|Reolink|Tenda|Huawei|Xiaomi|Logitech|Samsung|Panasonic|Sony|Brother|Lenovo|LG|HP|Canon|Epson|Acer|Dell|Apple|Philips|Kingston|Sandisk|Netgear|Bosch|Axis|Vivotek|Tiandy|Razer|Anker|Cisco|Seagate|Western Digital|Toshiba|Beko|Arçelik|Vestel|S-link|Keenetic|Ruijie|Hiksemi|Hyundai|Motorola|Schneider Electric|Intel|AMD|MSI|Casper|Monster|Goldmaster|Sensormatic|Honeywell|Hikmicro".split(
+  "Mutlusan|Viko|Legrand|Siemens|ABB|Hager|Günsan|Everest|Hikvision|HiLook|Dahua|Imou|Uniview|EZVIZ|TP-Link|Tapo|Mercusys|Ubiquiti|Zyxel|ASUS|D-Link|MikroTik|Reolink|Tenda|Huawei|Xiaomi|Logitech|Samsung|Panasonic|Sony|Brother|Lenovo|LG|HP|Canon|Epson|Acer|Dell|Apple|Philips|Kingston|Sandisk|Netgear|Bosch|Axis|Vivotek|Tiandy|Razer|Anker|Cisco|Seagate|Western Digital|Toshiba|Beko|Arçelik|Vestel|S-link|Keenetic|Ruijie|Hiksemi|Hyundai|Motorola|Schneider Electric|Intel|AMD|MSI|Casper|Monster|Goldmaster|Sensormatic|Honeywell|Hikmicro".split(
     "|",
   );
 const modelTag =
@@ -12,9 +13,9 @@ const serialTag =
 const features =
   /^(?:\d+[- ]?(?:PORTS?|CHANNELS?|BAND|PIN|WAY|PACK|GANG|MP|CH)|WI-?FI|WLAN|LAN|WAN|N\d{2,4}|AC\d{2,4}|AX\d{2,4}|WPA\d?|USB\d*|HDMI\d*|IP\d{2,3}|RJ-?45|H\.26[45]|802\.11\w*|\d+(?:\/\d+)*(?:MBPS|GBPS)|\d+(?:MP|W|V|A|DBI|MHZ|HZ|GHZ|CH|GB|TB|MM|M|P|X|K))$/i;
 const typeWord =
-  /\b(?:router|switch|kamera\w*|camera|network video recorder|digital video recorder|nvr|dvr|access point|adapt[oö]r|adapter|modem|kablo|mouse|klavye|monit[oö]r|kulakl[iı]k|headphones|mikrofon|microphone|yaz[iı]c[iı]|printer|powerbank|power bank|battery|disk|ssd|hdd|laptop|notebook|repeater|extender|y[oö]nlendirici|telefon|ak[iı]ll[iı] saat|speaker|hub|sens[oö]r|alarm|intercom|kay[iı]t cihaz[iı])\b/i;
+  /\b(?:pano(?:su)?|buat|sigorta|priz|enclosure|(?:distribution|plastic|switch)\s*board|junction box|router|switch|kamera\w*|camera|network video recorder|digital video recorder|nvr|dvr|access point|adapt[oö]r|adapter|modem|kablo|mouse|klavye|monit[oö]r|kulakl[iı]k|headphones|mikrofon|microphone|yaz[iı]c[iı]|printer|powerbank|power bank|battery|disk|ssd|hdd|laptop|notebook|repeater|extender|y[oö]nlendirici|telefon|ak[iı]ll[iı] saat|speaker|hub|sens[oö]r|alarm|intercom|kay[iı]t cihaz[iı])\b/i;
 const marketing =
-  /easy setup|kurulum|warranty|garanti|www\.|https?:|made in|üretici|[iİ]thalat[çc][ıi]|voltage|input|output|power supply|copyright|\d\s*(volts?|hz)\b|port\b.*\bport|^(?:wireless wan|ideal for\b|warning|caution|plug\s*&\s*play\b)/i;
+  /\b(?:halogen\s*free|innovation|yenili.g?i\s+hisset)\b|easy setup|kurulum|warranty|garanti|www\.|https?:|made in|üretici|[iİ]thalat[çc][ıi]|voltage|input|output|power supply|copyright|\d\s*(volts?|hz)\b|port\b.*\bport|^(?:wireless wan|ideal for\b|warning|caution|plug\s*&\s*play\b)/i;
 const speed = /\d\s*(?:mbps|gbps)\b/i;
 const portHeading = /^\d+\s*-?\s*ports?\b/i;
 const headingPrefix =
@@ -46,7 +47,7 @@ export function readLabel(
 ) {
   const lines = input
     .map((l) => ({ ...l, text: clean(l.text) }))
-    .filter((l) => l.text.length >= 2 && l.conf >= 32)
+    .filter((l) => l.text.length >= 2 && l.conf >= 55)
     .sort((a, b) => a.box.y - b.box.y);
   const brands = new Set([...stock.map((g) => g.brand), ...tech]);
   const knownModels = new Map(stock.map((p) => [fold(p.model), p]));
@@ -54,11 +55,12 @@ export function readLabel(
     marks: { value: string; score: number }[] = [];
   const names: { value: string; score: number }[] = [];
   for (const { text, box, conf } of lines) {
+    if (nonIdentity(text)) continue;
     const top = 1 - box.y;
     const mark = text.match(
       /^(?:brand|marka|manufacturer)(?:\s*[:#.-]\s*|\s+)(.+)$/i,
     )?.[1];
-    if (mark && mark.length <= 70)
+    if (mark && conf >= 80 && mark.length <= 70 && !nonIdentity(mark))
       marks.push({ value: mark, score: 130 + conf / 5 });
     const popularity = top * 25 + Math.min(box.h * 480, 40) + conf * 0.3;
     for (const word of brands) {
@@ -90,19 +92,26 @@ export function readLabel(
     const after = modelTag.test(text)
       ? text.split(modelTag).at(-1)?.trim()
       : null;
-    if (after && !serialTag.test(after)) {
-      const tag = after.match(
+    if (after && conf >= 80 && !serialTag.test(after)) {
+      const tag = withoutSpecs(after).match(
         /^[A-Z0-9][A-Z0-9._()+\/-]*(?:\s+(?:[A-Z]*\d[A-Z0-9._/-]*|pro|max|plus|lite|mini|ultra)){0,2}/i,
       )?.[0];
-      if (tag && tag.length >= 2 && /\d/.test(tag) && !features.test(tag))
+      if (
+        tag &&
+        tag.length >= 2 &&
+        /\d/.test(tag) &&
+        !features.test(tag) &&
+        !isSpecification(tag)
+      )
         codes.push({ value: tag, score: 140 + conf * 0.4 });
     }
     if (serialTag.test(text) || marketing.test(text)) continue;
     const title = text.match(
       /^(?:product name|ürün ad[ıi]|ürün|product|name)(?:\s*[:.-]\s*|\s+)(.+)$/i,
     );
-    if (title) names.push({ value: title[1], score: 240 });
-    if (speed.test(text)) continue;
+    if (title && conf >= 75 && withoutSpecs(title[1]))
+      names.push({ value: withoutSpecs(title[1]), score: 240 });
+    if (speed.test(text) || conf < 80 || after) continue;
     for (const m of text.matchAll(
       /[A-Z0-9][A-Z0-9._()+\/-]{1,53}[A-Z0-9)]/gi,
     )) {
@@ -112,6 +121,7 @@ export function readLabel(
         !/[A-Z]/i.test(token) ||
         !/[0-9]/.test(token) ||
         features.test(token) ||
+        isSpecification(token) ||
         (!inStock && !/\d{2}|^[A-Z]{1,4}\d[A-Z]?$/.test(token))
       )
         continue;
@@ -125,24 +135,35 @@ export function readLabel(
       if (score >= 62) codes.push({ value: token, score });
     }
   }
-  const code = codes.sort((a, b) => b.score - a.score)[0];
+  codes.sort((a, b) => b.score - a.score);
+  // Never resolve two similarly credible model codes by their reading order.
+  const code = codes.some(
+    (c) =>
+      c.score >= codes[0].score - 10 && fold(codes[0].value) !== fold(c.value),
+  )
+    ? undefined
+    : codes[0];
   const model = code?.value || "";
   const best = marks.sort((a, b) => b.score - a.score)[0];
   const known = knownModels.get(fold(model));
   const brand = best && best.score >= 58 ? best.value : known?.brand || "";
   for (const [index, l] of lines.entries()) {
-    let t = l.text;
+    if (nonIdentity(l.text)) continue;
+    let t = withoutSpecs(l.text);
     if (
       serialTag.test(t) ||
       marketing.test(t) ||
       (speed.test(t) && !portHeading.test(t)) ||
       modelTag.test(t) ||
-      l.conf < 52
+      l.conf < 72
     )
       continue;
     if (brand) t = t.replace(brandPattern(brand), " ");
     if (model) t = t.replace(brandPattern(model), " ");
     t = clean(t);
+    if (nonIdentity(t)) continue;
+    if (/^plast[iİı]k\s+pano$/i.test(t)) t = "Plastik Pano";
+    if (/^plastic\s+board$/i.test(t)) t = "Plastik Pano";
     if (
       !t ||
       t.length > 116 ||
@@ -186,7 +207,7 @@ export function readLabel(
       t.length >= 4 &&
       t.length < 80 &&
       /[\p{L}]{3,}/u.test(t) &&
-      l.conf > 75 &&
+      l.conf >= 93 &&
       l.box.y < 0.57 &&
       /\s/.test(t)
     ) {

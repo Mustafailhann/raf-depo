@@ -2,6 +2,9 @@
 export type Rect = { x: number; y: number; w: number; h: number };
 export type ReadLine = { text: string; conf: number; box: Rect };
 export const full = { x: 0, y: 0, w: 1, h: 1 };
+export function photoUrl(id: string) {
+  return "/api/photo?id=" + encodeURIComponent(id);
+}
 export const clamp = (v: number, lo = 0, hi = 1) =>
   Math.min(hi, Math.max(lo, v));
 function canvas(w: number, h: number) {
@@ -66,7 +69,8 @@ export async function decodeFile(file: File) {
     await img.decode();
     const ratio = Math.min(
       1,
-      1850 / Math.max(img.naturalWidth, img.naturalHeight),
+      2560 / Math.max(img.naturalWidth, img.naturalHeight),
+      Math.sqrt(4_200_000 / (img.naturalWidth * img.naturalHeight)),
     );
     const c = canvas(img.naturalWidth * ratio, img.naturalHeight * ratio);
     const g = ctx(c);

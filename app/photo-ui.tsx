@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import {
+  TriangleAlert,
   Camera,
   ImagePlus,
   Crop,
@@ -12,13 +13,11 @@ import {
   ScanText,
   RefreshCw,
 } from "lucide-react";
-import type { StockGroup } from "@/lib/stock";
-import { clamp, full, jpeg, turn, type Rect } from "@/lib/box-image";
+import { fold, type StockGroup } from "@/lib/stock";
+import { clamp, full, jpeg, photoUrl, turn, type Rect } from "@/lib/box-image";
+import { GlareError } from "@/lib/glare";
 import { scanProduct } from "@/lib/scan-product";
 
-export function photoUrl(id: string) {
-  return "/api/photo?id=" + encodeURIComponent(id);
-}
 export function ProductTile({ id }: { id?: string }) {
   const [failed, setFailed] = useState("");
   return id && failed !== id ? (
@@ -268,6 +267,55 @@ function Cropper({
     </div>
   );
 }
+function GlareWarning({
+  retry,
+  pick,
+  dismiss,
+}: {
+  retry: () => void;
+  pick: () => void;
+  dismiss: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      className="glareWarning"
+      role="alertdialog"
+      ref={dialog}
+      aria-labelledby="glare-title"
+      aria-describedby="glare-description"
+      onCancel={(event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        dismiss();
+      }}
+    >
+      <div className="glareContent">
+        <TriangleAlert aria-hidden="true" className="glareIcon" />
+        <h2 id="glare-title">Fotoğrafta parlama var</h2>
+        <p id="glare-description">
+          Fotoğraf kabul edilmedi. Flaşı kapatın ve kutuyu hafifçe eğerek
+          yeniden çekin.
+        </p>
+        <button type="button" className="btn glareRetry" onClick={retry}>
+          <Camera /> Yeniden çek
+        </button>
+        <button type="button" className="btn glarePick" onClick={pick}>
+          <ImagePlus /> Başka fotoğraf seç
+        </button>
+        <button type="button" className="glareCancel" onClick={dismiss}>
+          Vazgeç
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 type AutoFields = { productName: string; brand: string; model: string };
 export function PhotoInput({
   list,
@@ -275,6 +323,7 @@ export function PhotoInput({
   prior,
   change,
   fill,
+  fields,
   lock,
   busy,
 }: {
@@ -283,6 +332,7 @@ export function PhotoInput({
   prior?: string;
   change: (photo: string) => void;
   fill: (s: AutoFields) => void;
+  fields: AutoFields;
   lock: (b: boolean) => void;
   busy: boolean;
 }) {
@@ -290,9 +340,13 @@ export function PhotoInput({
     [status, setStatus] = useState(""),
     [message, setMessage] = useState("");
   const [scannedText, setScannedText] = useState("");
+  const [facts, setFacts] = useState({ size: "", protection: "" });
+  const [supplement, setSupplement] = useState(false);
+  const [glare, setGlare] = useState(false);
   const [capture, setCapture] = useState(false),
     [adjust, setAdjust] = useState(false),
     [replace, setReplace] = useState(false);
+  const picking = replace || supplement;
   const job = useRef<AbortController | null>(null);
   const gallery = useRef<HTMLInputElement>(null),
     phone = useRef<HTMLInputElement>(null);
@@ -322,7 +376,6 @@ export function PhotoInput({
     setCapture(false);
     setStatus("Fotoğraf açılıyor…");
     lock(true);
-    setMessage("");
     try {
       const result = await scanProduct(
         file,
@@ -331,21 +384,56 @@ export function PhotoInput({
         setStatus,
       );
       if (controller.signal.aborted) return;
-      setPreview({ source: result.source, rect: result.rect });
-      setScannedText(result.text);
-      setReplace(false);
-      change(jpeg(result.source, result.rect));
       const { brand, model, productName } = result.profile;
-      fill({ brand, model, productName });
+      setReplace(false);
+      setSupplement(false);
+      if (supplement) {
+        if (
+          (fields.brand && brand && fold(fields.brand) !== fold(brand)) ||
+          (fields.model && model && fold(fields.model) !== fold(model)) ||
+          (facts.size &&
+            result.details.size &&
+            facts.size !== result.details.size)
+        ) {
+          setMessage(
+            "Etiket önceki bilgilerle eşleşmedi. Ürün bilgileri değiştirilmedi.",
+          );
+          return;
+        }
+        setScannedText([scannedText, result.text].filter(Boolean).join("\n\n"));
+        setFacts({
+          size: facts.size || result.details.size,
+          protection: facts.protection || result.details.protection,
+        });
+        fill({
+          brand: fields.brand || brand,
+          model: fields.model || model,
+          productName: fields.productName || productName,
+        });
+      } else {
+        setPreview({ source: result.source, rect: result.rect });
+        setScannedText(result.text);
+        setFacts(result.details);
+        change(jpeg(result.source, result.rect));
+        fill({ brand, model, productName });
+      }
+      const missingModel = !model && !(supplement && fields.model);
       setMessage(
         result.error ||
-          (brand && model && productName
-            ? "Bilgiler fotoğraftan okundu. Kaydetmeden önce kontrol edin."
-            : "Bazı bilgiler okunamadı. Eksik alanları kontrol edin."),
+          (missingModel
+            ? "Model kodu okunamadı. Yan etiketi tarayın veya modeli elle girin."
+            : "Kaydetmeden önce okunan bilgileri kontrol edin."),
       );
-    } catch {
-      if (!controller.signal.aborted)
+    } catch (error) {
+      if (!controller.signal.aborted && error instanceof GlareError) {
+        setGlare(true);
+        return;
+      }
+      if (!controller.signal.aborted) {
+        setReplace(false);
+        setSupplement(false);
         setMessage("Fotoğraf açılamadı. JPG veya PNG olarak tekrar deneyin.");
+      }
     } finally {
       if (!controller.signal.aborted) {
         setStatus("");
@@ -361,6 +449,23 @@ export function PhotoInput({
   const shown = photo || (prior ? photoUrl(prior) : "");
   return (
     <section className="productScan">
+      {glare && (
+        <GlareWarning
+          retry={() => {
+            setGlare(false);
+            camera();
+          }}
+          pick={() => {
+            setGlare(false);
+            gallery.current?.click();
+          }}
+          dismiss={() => {
+            setGlare(false);
+            setSupplement(false);
+            setReplace(false);
+          }}
+        />
+      )}
       <input
         type="file"
         hidden
@@ -412,7 +517,7 @@ export function PhotoInput({
             cancel();
           }}
         />
-      ) : shown && !replace ? (
+      ) : shown && !picking ? (
         <div className="readResult">
           <img className="readThumb" src={shown} alt="Ürün önizlemesi" />
           <div>
@@ -450,6 +555,7 @@ export function PhotoInput({
                 change("");
                 setPreview(null);
                 setScannedText("");
+                setFacts({ size: "", protection: "" });
                 setMessage("");
               }}
             >
@@ -462,16 +568,21 @@ export function PhotoInput({
           <div className="scanHeading">
             <ScanText />
             <div>
-              <strong>Kutuyu tara</strong>
+              <strong>{supplement ? "Etiketi tara" : "Kutuyu tara"}</strong>
               <p className="small">
-                Marka, ürün adı ve modeli fotoğraftan doldurun.
+                {supplement
+                  ? "Aynı ürünün model etiketini yakından çekin. İlk fotoğraf ve dolu alanlar korunur."
+                  : "Marka, ürün adı ve modeli fotoğraftan doldurun."}
               </p>
             </div>
-            {replace && (
+            {picking && (
               <button
                 className="icon"
-                aria-label="Değiştirmeyi iptal et"
-                onClick={() => setReplace(false)}
+                aria-label="Fotoğraf seçimini iptal et"
+                onClick={() => {
+                  setReplace(false);
+                  setSupplement(false);
+                }}
               >
                 <X />
               </button>
@@ -499,9 +610,42 @@ export function PhotoInput({
           </div>
         </>
       )}
-      {!status && !capture && !adjust && !replace && scannedText && (
+      {!status &&
+        !capture &&
+        !adjust &&
+        !picking &&
+        (facts.size || facts.protection) && (
+          <div className="readFacts">
+            {facts.size && (
+              <span>
+                Ölçü <strong>{facts.size.replaceAll("x", " × ")}</strong>
+              </span>
+            )}
+            {facts.protection && (
+              <span>
+                Koruma <strong>{facts.protection}</strong>
+              </span>
+            )}
+            {facts.size && !fields.model.trim() && (
+              <button
+                className="textbtn"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  fill({ ...fields, model: facts.size });
+                  setMessage(
+                    "Ölçü model alanına eklendi. Kaydetmeden önce kontrol edin.",
+                  );
+                }}
+              >
+                Ölçüyü model olarak kullan
+              </button>
+            )}
+          </div>
+        )}
+      {!status && !capture && !adjust && !picking && scannedText && (
         <details className="scanDetails">
-          <summary>Ürün bilgileri</summary>
+          <summary>Okunan yazılar</summary>
           <textarea
             aria-label="Fotoğraftan okunan metin"
             readOnly
@@ -510,10 +654,20 @@ export function PhotoInput({
           />
         </details>
       )}
-      {!status && !capture && !adjust && message && (
+      {!status && !capture && !adjust && !picking && message && (
         <p role="status" className="small readmessage">
           {message}
         </p>
+      )}
+      {!status && !capture && !adjust && !picking && shown && (
+        <button
+          className="btn outline"
+          type="button"
+          disabled={busy}
+          onClick={() => setSupplement(true)}
+        >
+          <ScanText /> Etiketi tara
+        </button>
       )}
     </section>
   );

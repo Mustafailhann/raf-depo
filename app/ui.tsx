@@ -11,17 +11,24 @@ import {
   Check,
   Boxes,
   Barcode,
+  Building2,
   ScanLine,
   PackageMinus,
   RefreshCcw,
   Pencil,
-  MapPin,
+  Tag,
   Layers3,
   Undo2,
   Play,
 } from "lucide-react";
-import { PhotoInput, ProductTile, photoUrl } from "./photo-ui";
+import { PhotoInput, ProductTile } from "./photo-ui";
+import { photoUrl } from "@/lib/box-image";
 import { QRCodeSVG } from "qrcode.react";
+import { BarcodeLabel } from "./barcode-label";
+import CameraPanel from "./camera";
+import { enableScanFeedback } from "./scan-feedback";
+import { createBarcode, isGeneratedBarcode } from "@/lib/barcodes";
+import { companyName, type Company } from "@/lib/companies";
 import {
   batchLimit,
   countBarcodes,
@@ -31,12 +38,15 @@ import {
   matches,
   modelKey,
   stockQuantity,
+  shelfCategories,
+  shelfKey,
   tidy,
   validCode,
   type Movement,
   type StockGroup,
   type Kind,
-  csvField,
+  fmt,
+  labels,
 } from "@/lib/stock";
 
 export type Change = {
@@ -49,17 +59,6 @@ export type Change = {
   items: { code: string; version: number; count?: number; sharedBarcode?: boolean }[];
 };
 export type Catalog = ReturnType<typeof currentStock>;
-export const labels = {
-  in: "Stok girişi",
-  out: "Stok çıkışı",
-  edit: "Düzeltme",
-};
-export const fmt = (t: number) =>
-  new Date(t).toLocaleString("tr-TR", {
-    dateStyle: "short",
-    timeStyle: "short",
-    timeZone: "Europe/Istanbul",
-  });
 export function Dialog({
   title,
   close,
@@ -337,6 +336,22 @@ export function Help({ demo, phone }: { demo: () => void; phone: () => void }) {
             ardından “Stoğa ekle”yi seçin. Okuyucunuz klavye gibi çalışıyorsa F2
             ile barkod alanına geçin ve kodu Enter ile gönderin.
           </p>
+          <p>
+            Barkodu olmayan cihazlar için “Barkod oluştur” düğmesini kullanıp
+            etiketi yazdırabilirsiniz.
+          </p>
+        </div>
+      </section>
+      <section>
+        <Building2 />
+        <div>
+          <h3>Firma ve kategori</h3>
+          <p>
+            Sekizde Sekiz veya Logos sekmesini seçin. Stok işlemleri seçilen
+            firmaya kaydedilir. Ürün eklerken mevcut bir kategori seçebilir veya
+            “Yeni kategori ekle” ile bir kategori oluşturabilirsiniz. Stok listesini
+            “Tüm kategoriler” menüsünden filtreleyebilirsiniz.
+          </p>
         </div>
       </section>
       <section>
@@ -356,7 +371,7 @@ export function Help({ demo, phone }: { demo: () => void; phone: () => void }) {
           <h3>Çıkış ve iade</h3>
           <p>
             Stok çıkışında cihazı okutun ve onaylayın. Geri gelirse aynı kodu
-            stok girişinde okutmanız yeterli. Yanlış model veya raf bilgisini
+            stok girişinde okutmanız yeterli. Yanlış model veya kategori bilgisini
             cihaz detayından düzeltebilirsiniz.
           </p>
         </div>
@@ -426,7 +441,9 @@ export function SearchBox({
 }
 export function ModelForm({
   all,
+  company,
   initialCode = "",
+  initialBatch = false,
   initialGroup,
   edit,
   save,
@@ -435,7 +452,9 @@ export function ModelForm({
   back,
 }: {
   all: Catalog;
+  company: Company;
   initialCode?: string;
+  initialBatch?: boolean;
   initialGroup?: StockGroup;
   edit?: Movement;
   save: (c: Change) => void;
@@ -447,6 +466,7 @@ export function ModelForm({
   const [productName, setProductName] = useState(original?.productName || "");
   const [photo, setPhoto] = useState("");
   const [scanning, setScanning] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(initialBatch);
   const [overwrite, setOverwrite] = useState(false);
   const [selected, setSelected] = useState(initialGroup?.key || ""),
     [brand, setBrand] = useState(edit?.brand || ""),
@@ -455,10 +475,15 @@ export function ModelForm({
     edit?.shelf ??
       (initialGroup?.shelves.length === 1 ? initialGroup.shelves[0] : ""),
   );
+  const [addingCategory, setAddingCategory] = useState(false);
+  const categories = shelfCategories(all.units.values()).filter((item) => item.key);
+  const selectedCategory = categories.find((item) => item.key === shelfKey(shelf));
+  const categoryInput = useRef<HTMLInputElement>(null);
   const [tag, setTag] = useState(""),
     [codes, setCodes] = useState<string[]>(initialCode ? [initialCode] : []),
     [warn, setWarn] = useState("");
   const [barcodeMode, setBarcodeMode] = useState<"auto" | "shared" | "serial">("auto");
+  const [labelCode, setLabelCode] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const problem = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -468,6 +493,8 @@ export function ModelForm({
     chosen = existing || { brand: tidy(brand), model: tidy(model) };
   const match = all.products.get(modelKey(chosen));
   const group = match || chosen;
+  const generatedCodes = [...new Set(codes.filter(isGeneratedBarcode))];
+  const activeLabel = generatedCodes.includes(labelCode) ? labelCode : generatedCodes.at(-1);
   const changingSaved = !!(
     match &&
     (!edit || match.key !== original?.key) &&
@@ -493,7 +520,7 @@ export function ModelForm({
     if (saved) return isSharedBarcode(saved);
     return barcodeMode === "auto" ? isRetailBarcode(code) : barcodeMode === "shared";
   }
-  function check(c: string, arr: string[]) {
+  function check(c: string, arr: string[], target = group) {
     if (!validCode(c))
       return "Geçerli bir barkod girin (en fazla 180 karakter).";
     if (!sharesBarcode(c) && arr.includes(c))
@@ -503,7 +530,7 @@ export function ModelForm({
     const unit = all.units.get(c);
     if (unit && !isSharedBarcode(unit) && stockQuantity(unit) > 0)
       return c + " zaten stokta (" + unit.brand + " " + unit.model + ").";
-    if (unit && modelKey(unit) !== modelKey(group))
+    if (unit && modelKey(unit) !== modelKey(target))
       return (
         c +
         " kodu " +
@@ -524,12 +551,52 @@ export function ModelForm({
     } else if (c === tag.trim()) setTag("");
     field.current?.focus();
   }
+  function startBatch() {
+    const code = tag.trim();
+    if (code) {
+      const err = check(code, codes);
+      if (err) { setWarn(err); return; }
+      setCodes([...codes, code]);
+      setTag("");
+    }
+    setWarn("");
+    enableScanFeedback();
+    setBatchOpen(true);
+  }
+  function readBatch(code: string) {
+    const unit = all.units.get(code);
+    const firstGroup = !codes.length && !group.brand && !group.model && unit
+      ? all.products.get(modelKey(unit)) : undefined;
+    const err = check(code, codes, firstGroup || group);
+    if (err) return err;
+    if (firstGroup) {
+      setSelected(firstGroup.key);
+      if (!shelf && !addingCategory) setShelf(unit?.shelf || "");
+    }
+    setCodes([...codes, code]);
+    return "";
+  }
+  function generate() {
+    let code = createBarcode();
+    while (codes.includes(code) || all.units.has(code)) code = createBarcode();
+    const error = check(code, codes);
+    setWarn(error);
+    if (!error) {
+      setCodes([...codes, code]);
+      setLabelCode(code);
+    }
+  }
   function submit() {
     if (busy || scanning) return;
+    if (addingCategory && !tidy(shelf)) {
+      setWarn("Yeni kategori adını girin veya listeden bir seçim yapın.");
+      categoryInput.current?.focus();
+      return;
+    }
     const pending = tag.trim() ? [...codes, tag.trim()] : codes;
     if (!edit) {
       if (!pending.length) {
-        setWarn("En az bir barkod okutun.");
+        setWarn("En az bir barkod okutun veya Barkod oluştur düğmesini kullanın.");
         field.current?.focus();
         return;
       }
@@ -559,7 +626,7 @@ export function ModelForm({
         (edit && original?.key === match?.key && original?.productName))
         ? { productName: tidy(productName) }
         : {}),
-      shelf: tidy(shelf),
+      shelf: selectedCategory?.label ?? tidy(shelf),
       items: edit
         ? [{ code: edit.code, version: edit.version }]
         : Array.from(countBarcodes(pending), ([code, count]) => ({
@@ -571,7 +638,25 @@ export function ModelForm({
     });
   }
   return (
-    <div className="stack">
+    <>
+      {batchOpen && (
+        <CameraPanel
+          found={readBatch}
+          close={() => setBatchOpen(false)}
+          batch={{
+            codes,
+            product: group.brand && group.model ? group.brand + " · " + group.model : "",
+            undo: () => setCodes((previous) => previous.slice(0, -1)),
+            finish: () => {
+              setBatchOpen(false);
+              if (group.brand && group.model) submit();
+              else setWarn("Barkodlar listeye eklendi. Marka ve modeli doldurup stoğa ekleyin.");
+            },
+          }}
+        />
+      )}
+      <div className="stack" style={batchOpen ? { display: "none" } : undefined}>
+      <div className="companyContext"><Building2 /> {companyName(company)} ürünleri</div>
       {warn && (
         <div ref={problem} role="alert" className="warning">
           {warn}
@@ -582,6 +667,7 @@ export function ModelForm({
           list={all.list}
           prior={original?.photoId}
           photo={photo}
+          fields={{ brand, model, productName }}
           fill={fillPhoto}
           change={setPhoto}
           lock={setScanning}
@@ -599,7 +685,10 @@ export function ModelForm({
               setSelected(e.target.value);
               setOverwrite(false);
               setWarn("");
-              if (g) setShelf(g.shelves.length === 1 ? g.shelves[0] : "");
+              if (g) {
+                setAddingCategory(false);
+                setShelf(g.shelves.length === 1 ? g.shelves[0] : "");
+              }
             }}
           >
             <option value="">
@@ -760,6 +849,34 @@ export function ModelForm({
               photo={() => launch(append)}
               initial={true}
             />
+            <div className="split batchActions">
+              <button type="button" className="btn outline"
+                disabled={busy || scanning || codes.length >= batchLimit}
+                onClick={startBatch}>
+                <ScanLine /> Seri tara
+              </button>
+              <button
+              type="button"
+              className="btn outline generateBarcode"
+              disabled={busy || scanning || codes.length >= batchLimit}
+              onClick={generate}
+            >
+                <ScanBarcode /> Barkod oluştur
+              </button>
+            </div>
+            {activeLabel && (
+              <div className="generatedLabels">
+                {generatedCodes.length > 1 ? (
+                  <label className="formlabel">
+                    Oluşturulan barkodlar
+                    <select value={activeLabel} onChange={(e) => setLabelCode(e.currentTarget.value)}>
+                      {generatedCodes.map((code) => <option key={code} value={code}>{code}</option>)}
+                    </select>
+                  </label>
+                ) : <strong>Barkod etiketi</strong>}
+                <BarcodeLabel key={activeLabel} code={activeLabel} />
+              </div>
+            )}
             <p className="small">
               Her ortak ürün barkodu okuması 1 adet ekler. Seri numaraları tekil kaydedilir.
             </p>
@@ -767,17 +884,48 @@ export function ModelForm({
         </>
       )}
       <label className="formlabel">
-        <span>
-          Raf <em>(isteğe bağlı)</em>
-        </span>
-        <input
-          className="input"
-          maxLength={60}
-          value={shelf}
-          onChange={(e) => setShelf(e.target.value)}
-          placeholder="Örn. A-03"
-        />
+        <span>Kategori <em>(isteğe bağlı)</em></span>
+        <select
+          aria-label="Kategori"
+          disabled={busy || scanning}
+          value={addingCategory ? "new" : shelfKey(shelf)}
+          onChange={(e) => {
+            const key = e.target.value;
+            setAddingCategory(key === "new");
+            setShelf(categories.find((item) => item.key === key)?.label ?? "");
+            setWarn("");
+          }}
+        >
+          <option value="">Kategori seçin</option>
+          {categories.map((item) => (
+            <option key={item.key} value={item.key}>{item.label}</option>
+          ))}
+          {shelf && !addingCategory && !selectedCategory && (
+            <option value={shelfKey(shelf)}>{shelf}</option>
+          )}
+          <option value="new">+ Yeni kategori ekle</option>
+        </select>
       </label>
+      {addingCategory && (
+        <label className="formlabel">
+          Yeni kategori adı
+          <input
+            ref={categoryInput}
+            className="input"
+            maxLength={60}
+            value={shelf}
+            disabled={busy || scanning}
+            placeholder="Örn. Modem veya Kamera"
+            onChange={(e) => setShelf(e.target.value)}
+            autoFocus
+          />
+          <span className="small">
+            {selectedCategory
+              ? "Bu kategori zaten var. “" + selectedCategory.label + "” seçilecek."
+              : "Yeni kategori ürünle birlikte kaydedilir."}
+          </span>
+        </label>
+      )}
       <div className="actions">
         <button className="btn outline" disabled={busy} onClick={back}>
           Vazgeç
@@ -791,7 +939,8 @@ export function ModelForm({
           {busy ? "Kaydediliyor…" : edit ? "Kaydet" : "Stoğa ekle"}
         </button>
       </div>
-    </div>
+      </div>
+    </>
   );
 }
 export function ModelDetail({
@@ -846,7 +995,7 @@ export function ModelDetail({
           />
         </button>
       )}
-      <SearchBox value={search} change={setSearch} hint="Barkod veya raf ara" />
+      <SearchBox value={search} change={setSearch} hint="Barkod veya kategori ara" />
       {outCount > 0 && (
         <label className="check">
           <input
@@ -865,7 +1014,7 @@ export function ModelDetail({
             <div>
               <strong className="code">{m.code}</strong>
               <small>
-                {m.shelf ? "Raf " + m.shelf + " · " : ""}
+                {m.shelf ? "Kategori · " + m.shelf + " · " : ""}
                 {fmt(m.time)}
               </small>
             </div>
@@ -931,6 +1080,12 @@ export function Unit({
           {out ? "Stokta yok" : shared ? quantity + " adet stokta" : "Stokta"}
         </span>
       </div>
+      {isGeneratedBarcode(m.code) && (
+        <details className="savedLabel">
+          <summary>Barkod etiketi</summary>
+          <BarcodeLabel key={m.code} code={m.code} />
+        </details>
+      )}
       <button className="modelhero" onClick={view}>
         <ProductTile id={group?.photoId} />
         <div>
@@ -944,8 +1099,8 @@ export function Unit({
       </button>
       <div className="unitbar">
         <span>
-          <MapPin />
-          {m.shelf ? "Raf " + m.shelf : "Raf belirtilmedi"}
+          <Tag />
+          {m.shelf ? "Kategori · " + m.shelf : "Kategori belirtilmedi"}
         </span>
         {!out && (
           <button className="textbtn" onClick={edit}>
@@ -1040,56 +1195,4 @@ export function Confirm({
       </div>
     </div>
   );
-}
-export function exportCsv(
-  history: boolean,
-  rows: Movement[],
-  groups: StockGroup[],
-) {
-  const data = history
-    ? [
-        ["Tarih (İstanbul)", "İşlem", "Marka", "Model", "Barkod", "Raf"],
-        ...rows.map((m) => [
-          fmt(m.time),
-          labels[m.kind],
-          m.brand,
-          m.model,
-          m.code,
-          m.shelf,
-        ]),
-      ]
-    : [
-        [
-          "Ürün adı",
-          "Marka",
-          "Model",
-          "Stok adedi",
-          "Stoktaki barkodlar",
-          "Raflar",
-        ],
-        ...groups.map((g) => [
-          g.productName,
-          g.brand,
-          g.model,
-          g.count,
-          g.devices
-            .filter((m) => stockQuantity(m) > 0)
-            .map((m) => isSharedBarcode(m) ? m.code + " × " + stockQuantity(m) : m.code)
-            .join(" | "),
-          g.shelves.join(" | "),
-        ]),
-      ];
-  const file = new Blob(
-    ["\uFEFF", data.map((r) => r.map(csvField).join(";")).join("\r\n")],
-    { type: "text/csv;charset=utf-8" },
-  );
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(file);
-  a.download =
-    (history ? "Hareketler" : "Stok") +
-    "-" +
-    new Date().toISOString().slice(0, 10) +
-    ".csv";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

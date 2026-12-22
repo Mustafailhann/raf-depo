@@ -15,15 +15,19 @@ import {
   Download,
   ChevronRight,
   Barcode,
-  MapPin,
+  Tag,
   CheckCircle2,
   X,
   RefreshCcw,
   AlertCircle,
   SlidersHorizontal,
+  LogOut,
 } from "lucide-react";
 import {
   currentStock,
+  companyMovements,
+  groupsForShelf,
+  shelfCategories,
   isSharedBarcode,
   stockQuantity,
   validCode,
@@ -31,7 +35,12 @@ import {
   type Movement,
   modelKey,
   fold,
+  rowNumbers,
+  fmt,
+  labels,
 } from "@/lib/stock";
+import { downloadWorkbook, movementsWorkbook, stockWorkbook } from "@/lib/excel";
+import { companies, companyName, defaultCompany, type Company } from "@/lib/companies";
 import {
   Dialog,
   Example,
@@ -44,13 +53,13 @@ import {
   Confirm,
   Field,
   SearchBox,
-  fmt,
-  labels,
-  exportCsv,
   type Change,
 } from "./ui";
 import { ProductTile } from "./photo-ui";
 import CameraPanel from "./camera";
+import { enableScanFeedback } from "./scan-feedback";
+import { brandLogo, brandName } from "@/lib/branding";
+import { signOut } from "./auth-actions";
 
 const modes = [
   ["in", "Stok girişi", PackagePlus],
@@ -60,30 +69,38 @@ const modes = [
 type Mode = (typeof modes)[number][0];
 type Panel =
   | { type: "help" | "phone" | "demo" }
-  | { type: "new"; code?: string; group?: string; edit?: Movement }
+  | { type: "new"; code?: string; group?: string; edit?: Movement; batch?: boolean }
   | { type: "group"; key: string }
   | { type: "unit"; code: string; dup?: boolean }
   | { type: "confirm"; m: Movement }
   | { type: "missing"; code: string };
 const perPage = 25;
 const syncFail = "Depo güncellenemedi. İnternet bağlantınızı kontrol edin.";
-export default function Warehouse() {
-  const [log, setLog] = useState<Movement[]>([]),
+export default function Warehouse({ publicAccess }: { publicAccess: boolean }) {
+  const [allEvents, setLog] = useState<Movement[]>([]),
+    [company, setCompany] = useState<Company>(defaultCompany),
     [view, setView] = useState<"stock" | "log">("stock"),
     [mode, setMode] = useState<Mode>("in");
+  const log = useMemo(() => companyMovements(allEvents, company), [allEvents, company]);
   const all = useMemo(() => currentStock(log), [log]),
     isLog = view === "log";
+  const categories = useMemo(() => shelfCategories(all.units.values()), [all]);
   const [loading, setLoading] = useState(true),
     [syncError, setSyncError] = useState(""),
     [busy, setBusy] = useState(false);
   const [value, setValue] = useState(""),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
+    [shelf, setShelf] = useState<string | null>(null),
     [page, setPage] = useState(1);
   const [panel, setPanel] = useState<Panel | null>(null),
     [camera, setCamera] = useState<{ fn: (s: string) => void } | null>(null);
   const [problem, setProblem] = useState(""),
     [toast, setToast] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  if (shelf !== null && !categories.some((category) => category.key === shelf))
+    setShelf(null);
   const scanner = useRef<HTMLInputElement>(null),
     events = useRef<Movement[]>([]),
     fetching = useRef<Promise<boolean> | null>(null);
@@ -96,7 +113,7 @@ export default function Warehouse() {
         let after = events.current.at(-1)?.id || 0;
         const extra: Movement[] = [];
         for (;;) {
-          const res = await fetch("/api/stock?after=" + after, {
+          const res = await fetch("/api/stock?scope=companies&after=" + after, {
             cache: "no-store",
             signal: AbortSignal.timeout(16000),
           });
@@ -197,6 +214,17 @@ export default function Warehouse() {
     setPage(1);
     setSearch("");
     setFilter("all");
+    setShelf(null);
+  }
+  function selectCompany(next: Company) {
+    if (next === company || busy || saving.current) return;
+    setCompany(next);
+    setValue("");
+    setProblem("");
+    setToast("");
+    setMode("in");
+    reset();
+    void sync();
   }
   function navigate(v: "stock" | "log") {
     setView(v);
@@ -235,7 +263,7 @@ export default function Warehouse() {
       }
     }
     if (mode === "in" && Date.now() - lastSync.current > 3000) void sync();
-    const m = currentStock(events.current).units.get(code);
+    const m = currentStock(companyMovements(events.current, company)).units.get(code);
     if (!m)
       return open(
         mode === "in" ? { type: "new", code } : { type: "missing", code },
@@ -262,7 +290,7 @@ export default function Warehouse() {
       const res = await fetch("/api/stock", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Raf": "1" },
-        body: JSON.stringify(c),
+        body: JSON.stringify({ ...c, company }),
         signal: AbortSignal.timeout(20000),
       });
       if (!res.ok) {
@@ -278,7 +306,7 @@ export default function Warehouse() {
       setValue("");
       setView("stock");
       const n =
-        currentStock(events.current).products.get(modelKey(c))?.count || 0;
+        currentStock(companyMovements(events.current, company)).products.get(modelKey(c))?.count || 0;
       setToast(
         updated
           ? c.brand +
@@ -307,7 +335,7 @@ export default function Warehouse() {
   }
   const groups = useMemo(
     () =>
-      all.list.filter(
+      groupsForShelf(all.list, shelf).filter(
         (g) =>
           (filter === "all" ||
             (filter === "yes" ? g.count > 0 : g.count === 0)) &&
@@ -315,7 +343,7 @@ export default function Warehouse() {
             fold(g.productName).includes(fold(search)) ||
             g.devices.some((m) => matches(m, search))),
       ),
-    [all, filter, search],
+    [all, filter, search, shelf],
   );
   const history = useMemo(
     () =>
@@ -329,6 +357,28 @@ export default function Warehouse() {
         : [],
     [log, isLog, filter, search],
   );
+  const stockNumbers = useMemo(() => rowNumbers(all.list, (g) => g.key), [all.list]);
+  const movementNumbers = useMemo(
+    () => rowNumbers([...log].reverse(), (m) => m.id),
+    [log],
+  );
+
+  async function exportExcel() {
+    setExporting(true);
+    setExportError("");
+    try {
+      const file = isLog
+        ? await movementsWorkbook(history, movementNumbers)
+        : await stockWorkbook(groups, stockNumbers, (count) =>
+            setExportError(`${count} görsel yüklenemedi. İlgili görsel alanları boş bırakıldı.`),
+          );
+      downloadWorkbook(file, isLog ? "Hareketler" : "Stok", company);
+    } catch {
+      setExportError("Excel dosyası hazırlanamadı. Tekrar deneyin.");
+    } finally {
+      setExporting(false);
+    }
+  }
   const count = isLog ? history.length : groups.length,
     maxPage = Math.max(1, Math.ceil(count / perPage)),
     currentPage = Math.min(page, maxPage);
@@ -365,10 +415,10 @@ export default function Warehouse() {
           <button
             className="brand"
             onClick={() => navigate("stock")}
-            aria-label="Raf ana sayfa"
+            aria-label={brandName + " ana sayfa"}
           >
-            <img src="/favicon.svg" alt="" />
-            Raf
+            <img src={brandLogo} alt="" />
+            {brandName}
           </button>
           <nav>
             <button
@@ -405,8 +455,15 @@ export default function Warehouse() {
             </button>
             <span className="depot">
               <Depot />
-              Ana Depo
+              {companyName(company)}
             </span>
+            {!publicAccess && (
+              <form action={signOut}>
+                <button className="icon" type="submit" title="Oturumu kapat" aria-label="Oturumu kapat">
+                  <LogOut />
+                </button>
+              </form>
+            )}
           </div>
         </div>
       </header>
@@ -418,6 +475,14 @@ export default function Warehouse() {
             <button className="textbtn" onClick={() => void sync()}>
               <RefreshCcw />
               Yenile
+            </button>
+          </div>
+        )}
+        {exportError && (
+          <div className="warning sync" role="alert">
+            <AlertCircle /> {exportError}
+            <button className="icon" aria-label="Bildirimi kapat" onClick={() => setExportError("")}>
+              <X />
             </button>
           </div>
         )}
@@ -462,6 +527,7 @@ export default function Warehouse() {
                 ) : (
                   <>
                     {mode === "in" ? (
+                      <div className="entryButtons">
                       <button
                         className="photoEntry"
                         disabled={busy || loading || !!syncError}
@@ -472,17 +538,30 @@ export default function Warehouse() {
                         <ScanText />
                         Fotoğraftan ekle
                       </button>
+                      <button
+                        className="photoEntry"
+                        disabled={busy || loading || !!syncError}
+                        onClick={() => {
+                          enableScanFeedback();
+                          open({ type: "new", batch: true });
+                        }}
+                      >
+                        <ScanLine />
+                        Seri tara
+                      </button>
+                      </div>
                     ) : (
                       <>
                         <ScanLine />
                         {mode === "out"
                           ? "Çıkışını yapacağınız cihazın barkodunu okutun."
-                          : "Barkodla cihazın modelini, rafını ve geçmişini görün."}
+                          : "Barkodla cihazın modelini, kategorisini ve geçmişini görün."}
                       </>
                     )}
                     <span className="shortcut">
                       <kbd>F2</kbd> Barkod alanı
                     </span>
+                    <span className="heroCompany">{companyName(company)}</span>
                   </>
                 )}
               </div>
@@ -495,12 +574,12 @@ export default function Warehouse() {
             {!loading && !syncError && (
               <span className="count">
                 {isLog ? (
-                  log.length + " işlem"
+                  history.length + " işlem"
                 ) : (
                   <>
-                    {all.list.length} model
+                    {groups.length} model
                     <i />
-                    {all.total} adet
+                    {groups.reduce((sum, item) => sum + item.count, 0)} adet
                   </>
                 )}
               </span>
@@ -509,13 +588,13 @@ export default function Warehouse() {
           <div className="controls">
             {log.length > 0 && (
               <button
-                className="btn outline"
-                disabled={!count}
-                onClick={() => exportCsv(isLog, history, groups)}
-                aria-label="CSV indir"
+                className="btn outline excelButton"
+                disabled={!count || exporting}
+                onClick={() => void exportExcel()}
+                aria-label={exporting ? "Excel hazırlanıyor" : "Excel indir"}
               >
                 <Download />
-                <span>CSV indir</span>
+                <span>{exporting ? "Hazırlanıyor…" : "Excel indir"}</span>
               </button>
             )}
             {!isLog && (
@@ -534,6 +613,20 @@ export default function Warehouse() {
               </button>
             )}
           </div>
+        </div>
+        <div className="companyTabs" role="group" aria-label="Stok firması">
+          {companies.map(([key, name]) => (
+            <button
+              type="button"
+              key={key}
+              aria-pressed={key === company}
+              disabled={busy}
+              onClick={() => selectCompany(key)}
+            >
+              <Depot />
+              {name} ürünleri
+            </button>
+          ))}
         </div>
         {loading ? (
           <div className="empty">Stok yükleniyor…</div>
@@ -556,7 +649,7 @@ export default function Warehouse() {
           )
         ) : (
           <div className="sheet">
-            <div className="filters">
+            <div className={"filters" + (isLog ? "" : " stockFilters")}>
               <SearchBox
                 value={search}
                 change={(s) => {
@@ -565,32 +658,54 @@ export default function Warehouse() {
                 }}
                 hint={isLog ? "Hareket ara" : "Ürün veya barkod ara"}
               />
-              <div className="filter">
-                <SlidersHorizontal />
-                <select
-                  aria-label="Filtrele"
-                  value={filter}
-                  onChange={(e) => {
-                    setFilter(e.target.value);
-                    setPage(1);
-                  }}
-                >
-                  <option value="all">
-                    {isLog ? "Tüm işlemler" : "Tüm stoklar"}
-                  </option>
-                  {isLog ? (
-                    <>
-                      <option value="in">Stok girişi</option>
-                      <option value="out">Stok çıkışı</option>
-                      <option value="edit">Düzeltme</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="yes">Stokta var</option>
-                      <option value="no">Tükendi</option>
-                    </>
-                  )}
-                </select>
+              <div className="filterControls">
+                {!isLog && (
+                  <div className="filter shelfFilter">
+                    <Tag />
+                    <select
+                      aria-label="Kategoriye göre filtrele"
+                      value={shelf === null ? "all" : shelf}
+                      onChange={(e) => {
+                        setShelf(e.target.value === "all" ? null : e.target.value);
+                        setPage(1);
+                      }}
+                    >
+                      <option value="all">Tüm kategoriler</option>
+                      {categories.map((category) => (
+                        <option key={category.key} value={category.key}>
+                          {category.label} ({category.quantity})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="filter">
+                  <SlidersHorizontal />
+                  <select
+                    aria-label="Filtrele"
+                    value={filter}
+                    onChange={(e) => {
+                      setFilter(e.target.value);
+                      setPage(1);
+                    }}
+                  >
+                    <option value="all">
+                      {isLog ? "Tüm işlemler" : "Tüm stoklar"}
+                    </option>
+                    {isLog ? (
+                      <>
+                        <option value="in">Stok girişi</option>
+                        <option value="out">Stok çıkışı</option>
+                        <option value="edit">Düzeltme</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="yes">Stokta var</option>
+                        <option value="no">Tükendi</option>
+                      </>
+                    )}
+                  </select>
+                </div>
               </div>
             </div>
             {!count ? (
@@ -604,11 +719,12 @@ export default function Warehouse() {
             ) : isLog ? (
               <div className="movements">
                 <div className="gridrow tablehead">
+                  <span className="rowNumber">No</span>
                   <span>Tarih ve saat</span>
                   <span>İşlem</span>
                   <span>Ürün ve model</span>
                   <span>Barkod</span>
-                  <span>Raf</span>
+                  <span className="shelf">Kategori</span>
                 </div>
                 {history.slice(start, start + perPage).map((m) => (
                   <button
@@ -616,6 +732,7 @@ export default function Warehouse() {
                     className="gridrow row"
                     onClick={() => openUnit(m)}
                   >
+                    <span className="rowNumber">{movementNumbers.get(m.id)}</span>
                     <span className="date">{fmt(m.time)}</span>
                     <span className={"status " + m.kind}>{labels[m.kind]}</span>
                     <div className="name">
@@ -631,9 +748,10 @@ export default function Warehouse() {
             ) : (
               <div className="inventory">
                 <div className="gridrow tablehead">
+                  <span className="rowNumber">No</span>
                   <span>Ürün ve model</span>
-                  <span>Raf</span>
-                  <span>Son işlem</span>
+                  <span>Kategori</span>
+                  <span className="date">Son işlem</span>
                   <span>Stok adedi</span>
                   <span>Barkodlar</span>
                 </div>
@@ -643,6 +761,7 @@ export default function Warehouse() {
                     key={g.key}
                     onClick={() => group(g.key)}
                   >
+                    <span className="rowNumber">{stockNumbers.get(g.key)}</span>
                     <div className="name">
                       <ProductTile id={g.photoId} />
                       <div>
@@ -654,7 +773,7 @@ export default function Warehouse() {
                       </div>
                     </div>
                     <span className="shelf">
-                      {g.shelves.length > 0 && <MapPin />}
+                      {g.shelves.length > 0 && <Tag />}
                       {g.shelves.join(", ") || "—"}
                     </span>
                     <span className="date">{fmt(g.devices[0].time)}</span>
@@ -707,11 +826,13 @@ export default function Warehouse() {
           {panel.type === "new" && (
             <ModelForm
               initialCode={panel.code}
+              initialBatch={panel.batch}
               initialGroup={
                 panel.group ? all.products.get(panel.group) : undefined
               }
               edit={panel.edit}
               all={all}
+              company={company}
               busy={busy}
               save={save}
               launch={launch}

@@ -2,3 +2,14 @@ Tesseract.js / Tesseract.js-core and language data (English and Turkish)
 Apache License 2.0, see license.txt.
 Language files: @tesseract.js-data/eng@1.0.0 and @tesseract.js-data/tur@1.0.0
 4.0.0_best_int, distributed through jsDelivr.
+
+PaddleOCR.js 0.4.2 and PP-OCRv6_small ONNX detection & recognition models
+Copyright PaddlePaddle Authors, Apache License 2.0 (pp6-1/PADDLE-LICENSE).
+Original unmodified inference archives from:
+https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/PP-OCRv6_small_det_onnx_infer.tar
+https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/PP-OCRv6_small_rec_onnx_infer.tar
+
+OpenCV.js 4.10.0 via @techstark/opencv-js (pp6-1/OPENCV-LICENSE)
+ONNX Runtime Web 1.31.1 (pp6-1/ONNX-LICENSE)
+js-yaml (pp6-1/YAML-LICENSE)
+Clipper 6.4.2 by Angus Johnson, JS translation by Timo (pp6-1/CLIPPER-LICENSE)

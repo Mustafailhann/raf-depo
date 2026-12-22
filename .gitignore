@@ -47,3 +47,8 @@ yarn-error.log*
 # Copied from the locked OCR dependencies before each dev/build command.
 /public/ocr/*.js
 /public/ocr/*.txt
+/public/zxing_writer.wasm
+.vercel
+
+/public/ocr/pp6-*/worker.js
+/public/ocr/pp6-*/ort-wasm-*

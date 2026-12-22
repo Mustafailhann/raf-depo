@@ -1,34 +1,38 @@
 {
-  "name": "site-creator-vinext-starter",
+  "name": "raf-depo-vercel",
   "version": "0.1.0",
   "private": true,
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
-    "install:ci": "node scripts/install-ci.mjs",
-    "dev": "node scripts/prepare-ocr.mjs && node scripts/run-framework.mjs dev",
-    "build": "node scripts/prepare-ocr.mjs && node scripts/run-framework.mjs build",
-    "start": "node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev --config dist/server/wrangler.json --local --persist-to .wrangler/state --ip 127.0.0.1 --inspector-port 0",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
-    "db:generate": "drizzle-kit generate"
+    "dev": "node scripts/prepare-ocr.mjs && next dev",
+    "build": "node scripts/prepare-ocr.mjs && next build --webpack",
+    "start": "next start",
+    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
     "@fontsource-variable/inter": "^5.3.2",
     "@fontsource-variable/manrope": "^5.3.2",
     "@hookform/resolvers": "^5.7.1",
+    "@paddleocr/paddleocr-js": "0.4.2",
     "@shadcn/react": "^0.3.0",
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.120.1",
+    "@techstark/opencv-js": "4.10.0-release.1",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^4.4.0",
     "drizzle-orm": "0.45.2",
     "embla-carousel-react": "^8.6.0",
+    "esbuild": "0.28.0",
     "input-otp": "^1.4.2",
     "lucide-react": "^1.31.0",
     "next": "16.3.4",
     "next-themes": "^0.4.6",
+    "onnxruntime-web": "1.31.1",
     "qrcode.react": "^4.2.0",
     "radix-ui": "^1.6.7",
     "react": "19.2.6",
@@ -41,6 +45,7 @@
     "tailwind-merge": "3.6.0",
     "tesseract.js": "^6.0.1",
     "vaul": "^1.1.2",
+    "write-excel-file": "4.1.18",
     "zod": "^3.25.76",
     "zxing-wasm": "^3.1.9"
   },

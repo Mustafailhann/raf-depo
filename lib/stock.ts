@@ -1,5 +1,6 @@
-import type { movements } from "@/db/schema";
-export type Movement = Omit<typeof movements.$inferSelect, "owner">;
+import type { Movement } from "@/db/schema";
+import { defaultCompany, type Company } from "./companies";
+export type { Movement } from "@/db/schema";
 export type Kind = Movement["kind"];
 export type Product = Pick<Movement, "brand" | "model">;
 export type StockGroup = Product & {
@@ -12,6 +13,24 @@ export type StockGroup = Product & {
   shelves: string[];
 };
 export const batchLimit = 50;
+export const labels = {
+  in: "Stok girişi",
+  out: "Stok çıkışı",
+  edit: "Düzeltme",
+};
+export const fmt = (t: number) =>
+  new Date(t).toLocaleString("tr-TR", {
+    dateStyle: "short",
+    timeStyle: "short",
+    timeZone: "Europe/Istanbul",
+  });
+
+export function rowNumbers<T, K extends string | number>(
+  rows: T[],
+  key: (row: T) => K,
+) {
+  return new Map(rows.map((row, index) => [key(row), index + 1]));
+}
 export function tidy(s: string) {
   return s.trim().normalize("NFC").replace(/\s+/gu, " ");
 }
@@ -47,6 +66,52 @@ export function countBarcodes(codes: string[]) {
   const counts = new Map<string, number>();
   for (const code of codes) counts.set(code, (counts.get(code) ?? 0) + 1);
   return counts;
+}
+
+export function companyMovements(log: Movement[], company: Company) {
+  return log.filter((m) => (m.company ?? defaultCompany) === company);
+}
+
+export function shelfKey(shelf: string) {
+  return fold(shelf);
+}
+
+export function shelfCategories(units: Iterable<Movement>) {
+  const categories = new Map<string, { key: string; label: string; quantity: number }>();
+  for (const item of units) {
+    const key = shelfKey(item.shelf);
+    const current = categories.get(key);
+    if (current) {
+      current.quantity += stockQuantity(item);
+    } else {
+      categories.set(key, {
+        key,
+        label: tidy(item.shelf) || "Kategori belirtilmedi",
+        quantity: stockQuantity(item),
+      });
+    }
+  }
+  return [...categories.values()].sort((a, b) => {
+    if (!a.key) return 1;
+    if (!b.key) return -1;
+    return a.label.localeCompare(b.label, "tr");
+  });
+}
+
+export function groupsForShelf(groups: StockGroup[], shelf: string | null) {
+  if (shelf === null) return groups;
+  return groups.flatMap((group) => {
+    const devices = group.devices.filter((m) => shelfKey(m.shelf) === shelf);
+    if (!devices.length) return [];
+    const active = devices.filter((m) => stockQuantity(m) > 0);
+    return [{
+      ...group,
+      devices,
+      count: active.reduce((sum, m) => sum + stockQuantity(m), 0),
+      updated: devices[0].id,
+      shelves: [...new Set(active.map((m) => tidy(m.shelf)).filter(Boolean))],
+    }];
+  });
 }
 
 export function currentStock(log: Movement[]) {
@@ -107,10 +172,4 @@ export function matches(
   return fold(
     [item.brand, item.model, item.shelf, item.code].join(" "),
   ).includes(fold(search));
-}
-export function csvField(v: string | number) {
-  const s = String(v);
-  return (
-    '"' + (/^[\s]*[=+@\-\t\r]/.test(s) ? "'" : "") + s.replace(/"/g, '""') + '"'
-  );
 }

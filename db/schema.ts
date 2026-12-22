@@ -1,33 +1,29 @@
-import {
-  sqliteTable,
-  integer,
-  text,
-  uniqueIndex,
-  index,
-} from "drizzle-orm/sqlite-core";
+import type { Company } from "@/lib/companies";
 
-// Append-only. One unique next version per barcode, even with simultaneous scans.
-export const movements = sqliteTable(
-  "movements",
-  {
-    id: integer("id").primaryKey({ autoIncrement: true }),
-    owner: text("owner").notNull(),
-    code: text("code").notNull(),
-    version: integer("version").notNull(),
-    kind: text("kind", { enum: ["in", "out", "edit"] }).notNull(),
-    brand: text("brand").notNull(),
-    model: text("model").notNull(),
-    shelf: text("shelf").notNull(),
-    // Optional metadata updates. The latest supplied value belongs to the whole model.
-    productName: text("product_name"),
-    photoId: text("photo_id"),
-    // Null fields preserve the original single-unit movement format.
-    quantity: integer("quantity"),
-    sharedBarcode: integer("shared_barcode", { mode: "boolean" }),
-    time: integer("time").notNull(),
-  },
-  (t) => [
-    uniqueIndex("unit_version").on(t.owner, t.code, t.version),
-    index("owner_log").on(t.owner, t.id),
-  ],
-);
+export type MovementRow = {
+  id: number;
+  owner: string;
+  company: Company;
+  code: string;
+  version: number;
+  kind: "in" | "out" | "edit";
+  brand: string;
+  model: string;
+  shelf: string;
+  product_name: string | null;
+  photo_id: string | null;
+  quantity: number | null;
+  shared_barcode: boolean | null;
+  time: number;
+};
+
+export type Movement = Omit<MovementRow, "owner" | "product_name" | "photo_id" | "shared_barcode"> & {
+  productName: string | null;
+  photoId: string | null;
+  sharedBarcode: boolean | null;
+};
+
+export function readMovement(row: MovementRow): Movement {
+  const { owner, product_name, photo_id, shared_barcode, ...movement } = row;
+  return { ...movement, productName: product_name, photoId: photo_id, sharedBarcode: shared_barcode };
+}
