@@ -67,6 +67,21 @@ test("Farklı kodlar beklemeden doğrulanır, birden çok kod ve tek karelik hat
   assert.equal(frame(["X"], 3300), undefined);
 });
 
+test("Kısa odak kaybından sonra aynı barkod ikinci bağımsız karede doğrulanır", () => {
+  const frame = scanSequence();
+  assert.equal(frame(["A"], 0), undefined);
+  assert.equal(frame([], 120), undefined);
+  assert.equal(frame(["A"], 240), "A");
+  assert.equal(frame(["A"], 320), undefined);
+  assert.equal(frame(["B"], 400), undefined);
+  assert.equal(frame([], 520), undefined);
+  assert.equal(frame([], 640), undefined);
+  assert.equal(frame(["B"], 760), undefined);
+  assert.equal(frame(["C"], 840), undefined);
+  assert.equal(frame(["B"], 940), undefined);
+  assert.equal(frame(["B"], 1020), "B");
+});
+
 function image(inside, outside, scale = 1) {
   const width = 200 * scale,
     height = 100 * scale;

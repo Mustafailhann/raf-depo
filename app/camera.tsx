@@ -136,11 +136,18 @@ export default function CameraPanel({
       }
       const cv = document.createElement("canvas"),
         context = cv.getContext("2d", { willReadFrequently: true })!;
+      const detailCanvas = document.createElement("canvas"),
+        detailContext = detailCanvas.getContext("2d", {
+          willReadFrequently: true,
+        })!;
       setHint("Barkodu çerçevenin içine getirin.");
       let nextRead = 0,
         lastMediaTime = -1,
         misses = 0,
         detailed = false;
+      let lastReadable = performance.now();
+      const focusHint =
+        "Barkod netleşmiyorsa telefonu biraz uzaklaştırıp çerçeveye hizalayın.";
       function schedule() {
         if (ended || finished.current) return;
         if (typeof el.requestVideoFrameCallback === "function") {
@@ -169,10 +176,10 @@ export default function CameraPanel({
             const ratio = Math.min(w / h, 1.65),
               sw = Math.min(w, w * 0.94, h * 1.8),
               sh = Math.min(h * 0.91, sw / Math.max(0.96, ratio));
-            // Keep the whole field of view. Retry dense/small codes at full
-            // resolution, and keep that size for their confirmation frame.
-            const high = !continuous || detailed || misses % 3 === 2;
-            const width = Math.round(Math.min(sw, high ? 1540 : 960));
+            // Retry at native camera resolution immediately after a fast miss.
+            // Do not discard pixels from small/dense codes at the detailed pass.
+            const high = !continuous || detailed || misses % 2 === 1;
+            const width = Math.round(high ? sw : Math.min(sw, 960));
             const height = Math.round((sh * width) / sw);
             if (cv.width !== width) cv.width = width;
             if (cv.height !== height) cv.height = height;
@@ -188,12 +195,69 @@ export default function CameraPanel({
               cv.height,
             );
             const frame = context.getImageData(0, 0, cv.width, cv.height);
-            const results = await decode(frame);
+            let results = await decode(frame);
+            if (
+              high &&
+              !results.length &&
+              !ended &&
+              !document.hidden &&
+              !readingPhoto.current
+            ) {
+              // Enlarge the central region to make thin bars easier to
+              // distinguish during a detailed ZXing scan.
+              const margin = 0.21;
+              const fraction = 1 - margin * 2;
+              const detailWidth = Math.round(cv.width * fraction * 1.5);
+              const detailHeight = Math.round(cv.height * fraction * 1.5);
+              if (detailCanvas.width !== detailWidth)
+                detailCanvas.width = detailWidth;
+              if (detailCanvas.height !== detailHeight)
+                detailCanvas.height = detailHeight;
+              detailContext.imageSmoothingQuality = "high";
+              detailContext.drawImage(
+                cv,
+                cv.width * margin,
+                cv.height * margin,
+                cv.width * fraction,
+                cv.height * fraction,
+                0,
+                0,
+                detailCanvas.width,
+                detailCanvas.height,
+              );
+              results = await decode(
+                detailContext.getImageData(
+                  0,
+                  0,
+                  detailCanvas.width,
+                  detailCanvas.height,
+                ),
+              );
+              // The duplicate guard compares the barcode region on the full
+              // frame, so keep positions in that coordinate system.
+              for (const result of results) {
+                for (const point of Object.values(result.position)) {
+                  point.x =
+                    cv.width *
+                    (margin + (fraction * point.x) / detailCanvas.width);
+                  point.y =
+                    cv.height *
+                    (margin + (fraction * point.y) / detailCanvas.height);
+                }
+              }
+            }
             const list = results.map((r) => r.text.trim());
             if (!ended && !readingPhoto.current && !document.hidden) {
+              if (list.length) lastReadable = now;
+              const needsFocus = now - lastReadable >= 1800;
               if (!continuous && list.length) {
                 choose([...new Set(list)]);
                 return;
+              }
+              if (!continuous) {
+                setHint(
+                  needsFocus ? focusHint : "Barkodu çerçevenin içine getirin.",
+                );
               }
               if (continuous) {
                 misses = list.length ? 0 : misses + 1;
@@ -212,7 +276,9 @@ export default function CameraPanel({
                     ? "Birden fazla kod görünüyor. Tek barkodu kadraja alın."
                     : scanner.held()
                       ? "Aynı barkodu tekrar saymak için kadrajdan çıkarın."
-                      : "Hazır. Barkodu çerçevenin içine getirin.",
+                      : needsFocus
+                        ? "Hazır. " + focusHint
+                        : "Hazır. Barkodu çerçevenin içine getirin.",
                 );
               }
             }
