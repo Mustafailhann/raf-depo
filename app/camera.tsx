@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ImagePlus, ScanLine, TriangleAlert, Undo2 } from "lucide-react";
 import { batchLimit } from "@/lib/stock";
 import { scanSequence } from "@/lib/scan-sequence";
+import { barcodeView } from "@/lib/barcode-view";
 import { notifyScan, releaseScanFeedback } from "./scan-feedback";
 
 let readerPromise: Promise<typeof import("zxing-wasm/reader")> | undefined;
@@ -22,15 +23,16 @@ function getReader() {
       });
   return readerPromise;
 }
-async function codes(img: ImageData | Blob) {
+async function decode(img: ImageData | Blob) {
   const api = await getReader();
   const results = await api.readBarcodes(img, {
     tryHarder: true,
     tryRotate: true,
     maxNumberOfSymbols: 5,
+    minLineCount: img instanceof Blob ? 2 : 3,
     textMode: "Plain",
   });
-  return Array.from(new Set(results.map((r) => r.text.trim()).filter(Boolean)));
+  return results.filter((r) => r.isValid && !r.error && r.text.trim());
 }
 export default function CameraPanel({
   found,
@@ -60,6 +62,7 @@ export default function CameraPanel({
   const onFound = useRef(found);
   const readingPhoto = useRef(false);
   const sequence = useRef(scanSequence());
+  const removed = useRef<ReturnType<typeof barcodeView> | null>(null);
   useEffect(() => {
     onFound.current = found;
   }, [found]);
@@ -90,12 +93,18 @@ export default function CameraPanel({
     const el = video.current!;
     let ended = false,
       stream: MediaStream | undefined,
-      timer: number;
+      timer: number,
+      frameId: number;
+    const scanner = sequence.current;
+    const interrupt = () => scanner.interrupt();
+    document.addEventListener("visibilitychange", interrupt);
     function stop() {
       stream?.getTracks().forEach((t) => t.stop());
       el.srcObject = null;
     }
     async function start() {
+      // Load the local reader in parallel with camera start-up.
+      void getReader().catch(() => {});
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw Error();
         stream = await navigator.mediaDevices.getUserMedia({
@@ -128,17 +137,45 @@ export default function CameraPanel({
       const cv = document.createElement("canvas"),
         context = cv.getContext("2d", { willReadFrequently: true })!;
       setHint("Barkodu çerçevenin içine getirin.");
-      async function scan() {
+      let nextRead = 0,
+        lastMediaTime = -1,
+        misses = 0,
+        detailed = false;
+      function schedule() {
+        if (ended || finished.current) return;
+        if (typeof el.requestVideoFrameCallback === "function") {
+          frameId = el.requestVideoFrameCallback(
+            (_, meta) => void scan(meta.mediaTime),
+          );
+        } else {
+          timer = window.setTimeout(() => void scan(el.currentTime), 40);
+        }
+      }
+      async function scan(mediaTime: number) {
         if (ended || finished.current) return;
         try {
-          if (el.readyState >= 2 && !document.hidden && !readingPhoto.current) {
+          const now = performance.now();
+          if (
+            now >= nextRead &&
+            mediaTime !== lastMediaTime &&
+            el.readyState >= 2 &&
+            !document.hidden &&
+            !readingPhoto.current
+          ) {
+            lastMediaTime = mediaTime;
+            nextRead = now + 75;
             const w = el.videoWidth,
               h = el.videoHeight;
             const ratio = Math.min(w / h, 1.65),
               sw = Math.min(w, w * 0.94, h * 1.8),
               sh = Math.min(h * 0.91, sw / Math.max(0.96, ratio));
-            cv.width = Math.min(sw, 1540);
-            cv.height = (sh * cv.width) / sw;
+            // Keep the whole field of view. Retry dense/small codes at full
+            // resolution, and keep that size for their confirmation frame.
+            const high = !continuous || detailed || misses % 3 === 2;
+            const width = Math.round(Math.min(sw, high ? 1540 : 960));
+            const height = Math.round((sh * width) / sw);
+            if (cv.width !== width) cv.width = width;
+            if (cv.height !== height) cv.height = height;
             context.drawImage(
               el,
               (w - sw) / 2,
@@ -150,21 +187,32 @@ export default function CameraPanel({
               cv.width,
               cv.height,
             );
-            const list = await codes(
-              context.getImageData(0, 0, cv.width, cv.height),
-            );
+            const frame = context.getImageData(0, 0, cv.width, cv.height);
+            const results = await decode(frame);
+            const list = results.map((r) => r.text.trim());
             if (!ended && !readingPhoto.current && !document.hidden) {
               if (!continuous && list.length) {
-                choose(list);
+                choose([...new Set(list)]);
                 return;
               }
               if (continuous) {
-                const next = sequence.current(list, performance.now());
+                misses = list.length ? 0 : misses + 1;
+                detailed =
+                  high && list.length === 1 && list[0] !== scanner.held();
+                const clear = !list.length && !!removed.current?.(frame);
+                const next = scanner(list, now, clear);
+                if (list.length === 1 && list[0] === scanner.held()) {
+                  removed.current = barcodeView(frame, results[0].position);
+                } else if (!scanner.held()) {
+                  removed.current = null;
+                }
                 if (next) accept(next);
                 setHint(
                   list.length > 1
                     ? "Birden fazla kod görünüyor. Tek barkodu kadraja alın."
-                    : "Aynı barkodu tekrar saymak için kadrajı bir saniye boşaltıp yeniden gösterin.",
+                    : scanner.held()
+                      ? "Aynı barkodu tekrar saymak için kadrajdan çıkarın."
+                      : "Hazır. Barkodu çerçevenin içine getirin.",
                 );
               }
             }
@@ -177,14 +225,17 @@ export default function CameraPanel({
           stop();
           return;
         }
-        if (!ended) timer = window.setTimeout(scan, 160);
+        schedule();
       }
-      void scan();
+      schedule();
     }
     void start();
     return () => {
       ended = true;
       clearTimeout(timer);
+      if (frameId !== undefined) el.cancelVideoFrameCallback?.(frameId);
+      document.removeEventListener("visibilitychange", interrupt);
+      interrupt();
       stop();
     };
   }, [options, continuous, full, accept, choose, error]);
@@ -192,7 +243,7 @@ export default function CameraPanel({
     readingPhoto.current = true;
     setBusy(true);
     try {
-      const list = await codes(blob);
+      const list = [...new Set((await decode(blob)).map((r) => r.text.trim()))];
       if (!file.current) return;
       if (list.length) choose(list);
       else setHint("Barkod bulunamadı. Daha net bir fotoğraf seçin.");

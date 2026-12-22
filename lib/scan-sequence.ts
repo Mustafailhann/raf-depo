@@ -1,21 +1,37 @@
-// A stalled or backgrounded camera is not evidence of an empty view.
-const clearMs = 650;
+// Missing reads alone never release a barcode. Require fresh frames showing
+// a changed scene. Different codes do not have to wait for the clear interval.
+const clearMs = 360;
+const maxFrameGap = 650;
+
 export function scanSequence() {
   let held = "",
-    candidate = "",
-    previousFrame: number | undefined,
-    clearedAt: number | undefined;
-  return (codes: string[], now: number) => {
-    if (previousFrame !== undefined && now - previousFrame > 1500)
-      clearedAt = undefined;
+    candidate = "";
+  let previousFrame: number | undefined, clearedAt: number | undefined;
+  let clearFrames = 0;
+  function interrupt() {
+    candidate = "";
+    clearedAt = undefined;
+    clearFrames = 0;
+  }
+  function read(codes: string[], now: number, removed = false) {
+    if (
+      previousFrame !== undefined &&
+      (now <= previousFrame || now - previousFrame > maxFrameGap)
+    )
+      interrupt();
     previousFrame = now;
-    if (!codes.length) {
-      clearedAt ??= now;
-      if (now - clearedAt >= clearMs) held = "";
+    if (held && !codes.length && removed) {
       candidate = "";
+      clearedAt ??= now;
+      clearFrames++;
+      if (clearFrames >= 3 && now - clearedAt >= clearMs) {
+        held = "";
+        interrupt();
+      }
       return;
     }
     clearedAt = undefined;
+    clearFrames = 0;
     if (codes.length !== 1 || codes[0] === held) {
       candidate = "";
       return;
@@ -27,5 +43,6 @@ export function scanSequence() {
     held = candidate;
     candidate = "";
     return held;
-  };
+  }
+  return Object.assign(read, { interrupt, held: () => held });
 }
