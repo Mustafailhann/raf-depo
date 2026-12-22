@@ -418,7 +418,10 @@ export default function Warehouse({ publicAccess }: { publicAccess: boolean }) {
             aria-label={brandName + " ana sayfa"}
           >
             <img src={brandLogo} alt="" />
-            {brandName}
+            <span className="brandWordmark">
+              {brandName}
+              <span className="brandSignature">Serkan</span>
+            </span>
           </button>
           <nav>
             <button

@@ -230,6 +230,23 @@ nav button,
   border-radius: 7px;
   flex: none;
 }
+.brandWordmark {
+  display: inline-block;
+  position: relative;
+  padding-bottom: 0.46em;
+}
+.brandSignature {
+  position: absolute;
+  white-space: nowrap;
+  bottom: -0.06em;
+  left: 0;
+  font-family: var(--display);
+  font-size: 0.4em;
+  font-weight: 750;
+  line-height: 1;
+  color: #15376f;
+  letter-spacing: 0.06em;
+}
 nav {
   height: 100%;
   gap: 2.2rem;

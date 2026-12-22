@@ -1,2 +1,2 @@
-export const brandName = "Logos Tech";
+export const brandName = "LogoS Tech";
 export const brandLogo = "/logos-tech.png";
