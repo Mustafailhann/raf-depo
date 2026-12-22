@@ -29,10 +29,15 @@ async function decode(img: ImageData | Blob) {
     tryHarder: true,
     tryRotate: true,
     maxNumberOfSymbols: 5,
-    minLineCount: img instanceof Blob ? 2 : 3,
     textMode: "Plain",
   });
-  return results.filter((r) => r.isValid && !r.error && r.text.trim());
+  const unique = new Map<string, (typeof results)[number]>();
+  for (const result of results) {
+    const code = result.text.trim();
+    if (result.isValid && !result.error && code && !unique.has(code))
+      unique.set(code, result);
+  }
+  return [...unique.values()];
 }
 export default function CameraPanel({
   found,
@@ -93,8 +98,7 @@ export default function CameraPanel({
     const el = video.current!;
     let ended = false,
       stream: MediaStream | undefined,
-      timer: number,
-      frameId: number;
+      timer: number;
     const scanner = sequence.current;
     const interrupt = () => scanner.interrupt();
     document.addEventListener("visibilitychange", interrupt);
@@ -141,45 +145,33 @@ export default function CameraPanel({
           willReadFrequently: true,
         })!;
       setHint("Barkodu çerçevenin içine getirin.");
-      let nextRead = 0,
-        lastMediaTime = -1,
-        misses = 0,
+      let misses = 0,
         detailed = false;
       let lastReadable = performance.now();
       const focusHint =
         "Barkod netleşmiyorsa telefonu biraz uzaklaştırıp çerçeveye hizalayın.";
-      function schedule() {
-        if (ended || finished.current) return;
-        if (typeof el.requestVideoFrameCallback === "function") {
-          frameId = el.requestVideoFrameCallback(
-            (_, meta) => void scan(meta.mediaTime),
-          );
-        } else {
-          timer = window.setTimeout(() => void scan(el.currentTime), 40);
-        }
-      }
-      async function scan(mediaTime: number) {
+      // Read the live video independently of browser frame metadata. Some
+      // camera implementations keep reporting the same media timestamp.
+      async function scan() {
         if (ended || finished.current) return;
         try {
           const now = performance.now();
           if (
-            now >= nextRead &&
-            mediaTime !== lastMediaTime &&
             el.readyState >= 2 &&
+            el.videoWidth > 0 &&
+            el.videoHeight > 0 &&
             !document.hidden &&
             !readingPhoto.current
           ) {
-            lastMediaTime = mediaTime;
-            nextRead = now + 75;
             const w = el.videoWidth,
               h = el.videoHeight;
             const ratio = Math.min(w / h, 1.65),
               sw = Math.min(w, w * 0.94, h * 1.8),
               sh = Math.min(h * 0.91, sw / Math.max(0.96, ratio));
-            // Retry at native camera resolution immediately after a fast miss.
-            // Do not discard pixels from small/dense codes at the detailed pass.
-            const high = !continuous || detailed || misses % 2 === 1;
-            const width = Math.round(high ? sw : Math.min(sw, 960));
+            // Start with the field of view/resolution used by the original
+            // reliable reader. Escalate only after unsuccessful reads.
+            const high = detailed || (misses > 0 && misses % 2 === 1);
+            const width = Math.round(high ? sw : Math.min(sw, 1540));
             const height = Math.round((sh * width) / sw);
             if (cv.width !== width) cv.width = width;
             if (cv.height !== height) cv.height = height;
@@ -255,6 +247,7 @@ export default function CameraPanel({
                 return;
               }
               if (!continuous) {
+                misses++;
                 setHint(
                   needsFocus ? focusHint : "Barkodu çerçevenin içine getirin.",
                 );
@@ -291,15 +284,14 @@ export default function CameraPanel({
           stop();
           return;
         }
-        schedule();
+        if (!ended && !finished.current) timer = window.setTimeout(scan, 160);
       }
-      schedule();
+      void scan();
     }
     void start();
     return () => {
       ended = true;
       clearTimeout(timer);
-      if (frameId !== undefined) el.cancelVideoFrameCallback?.(frameId);
       document.removeEventListener("visibilitychange", interrupt);
       interrupt();
       stop();

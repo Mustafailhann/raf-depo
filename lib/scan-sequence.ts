@@ -1,8 +1,9 @@
 // Missing reads alone never release a barcode. Require fresh frames showing
 // a changed scene. Different codes do not have to wait for the clear interval.
 const clearMs = 360;
-const maxFrameGap = 650;
-const confirmationMs = 450;
+// Allow the original polling interval and slower decoding on mobile devices.
+const maxFrameGap = 1500;
+const confirmationMs = 1250;
 
 export function scanSequence() {
   let held = "",

@@ -82,6 +82,18 @@ test("Kısa odak kaybından sonra aynı barkod ikinci bağımsız karede doğrul
   assert.equal(frame(["B"], 1020), "B");
 });
 
+test("Yavaş telefonda iki eşleşen okuma doğrulanır, farklı veya eski kod doğrulanmaz", () => {
+  const frame = scanSequence();
+  assert.equal(frame(["A"], 0), undefined);
+  assert.equal(frame(["A"], 800), "A");
+  assert.equal(frame(["A"], 1600), undefined);
+  assert.equal(frame(["B"], 2000), undefined);
+  assert.equal(frame(["B"], 3500), undefined);
+  assert.equal(frame(["C"], 3900), undefined);
+  assert.equal(frame(["B"], 4300), undefined);
+  assert.equal(frame(["B"], 5000), "B");
+});
+
 function image(inside, outside, scale = 1) {
   const width = 200 * scale,
     height = 100 * scale;
