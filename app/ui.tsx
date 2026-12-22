@@ -33,6 +33,7 @@ import {
   batchLimit,
   countBarcodes,
   currentStock,
+  fold,
   isRetailBarcode,
   isSharedBarcode,
   matches,
@@ -56,6 +57,7 @@ export type Change = {
   brand: string;
   model: string;
   shelf: string;
+  supplier?: string;
   items: { code: string; version: number; count?: number; sharedBarcode?: boolean }[];
 };
 export type Catalog = ReturnType<typeof currentStock>;
@@ -352,6 +354,10 @@ export function Help({ demo, phone }: { demo: () => void; phone: () => void }) {
             “Yeni kategori ekle” ile bir kategori oluşturabilirsiniz. Stok listesini
             “Tüm kategoriler” menüsünden filtreleyebilirsiniz.
           </p>
+          <p>
+            Alım yaptığınız firmayı “Tedarikçi” listesinden seçebilir veya
+            “Yeni tedarikçi ekle” ile kaydedebilirsiniz. Seçim isteğe bağlıdır.
+          </p>
         </div>
       </section>
       <section>
@@ -479,6 +485,11 @@ export function ModelForm({
   const categories = shelfCategories(all.units.values()).filter((item) => item.key);
   const selectedCategory = categories.find((item) => item.key === shelfKey(shelf));
   const categoryInput = useRef<HTMLInputElement>(null);
+  const [supplier, setSupplier] = useState("");
+  const [addingSupplier, setAddingSupplier] = useState(false);
+  const supplierInput = useRef<HTMLInputElement>(null);
+  const supplierKey = fold(supplier);
+  const supplierName = all.suppliers.find(([key]) => key === supplierKey)?.[1];
   const [tag, setTag] = useState(""),
     [codes, setCodes] = useState<string[]>(initialCode ? [initialCode] : []),
     [warn, setWarn] = useState("");
@@ -593,6 +604,11 @@ export function ModelForm({
       categoryInput.current?.focus();
       return;
     }
+    if (addingSupplier && !supplierKey) {
+      setWarn("Tedarikçi adını yazın veya menüden “Tedarikçi seçin” seçeneğine dönün.");
+      supplierInput.current?.focus();
+      return;
+    }
     const pending = tag.trim() ? [...codes, tag.trim()] : codes;
     if (!edit) {
       if (!pending.length) {
@@ -627,6 +643,7 @@ export function ModelForm({
         ? { productName: tidy(productName) }
         : {}),
       shelf: selectedCategory?.label ?? tidy(shelf),
+      ...(!edit && supplierKey ? { supplier: supplierName ?? tidy(supplier) } : {}),
       items: edit
         ? [{ code: edit.code, version: edit.version }]
         : Array.from(countBarcodes(pending), ([code, count]) => ({
@@ -926,6 +943,51 @@ export function ModelForm({
           </span>
         </label>
       )}
+      {!edit && (
+        <label className="formlabel">
+          <span>Tedarikçi <em>(isteğe bağlı)</em></span>
+          <select
+            aria-label="Tedarikçi"
+            disabled={busy || scanning}
+            value={addingSupplier ? "new" : supplierKey}
+            onChange={(event) => {
+              const key = event.target.value;
+              setAddingSupplier(key === "new");
+              setSupplier(all.suppliers.find(([id]) => id === key)?.[1] ?? "");
+              setWarn("");
+            }}
+          >
+            <option value="">Tedarikçi seçin</option>
+            {all.suppliers.map(([key, name]) => (
+              <option key={key} value={key}>{name}</option>
+            ))}
+            <option value="new">+ Yeni tedarikçi ekle</option>
+          </select>
+        </label>
+      )}
+      {addingSupplier && (
+        <label className="formlabel">
+          Yeni tedarikçi adı
+          <input
+            ref={supplierInput}
+            className="input"
+            maxLength={120}
+            value={supplier}
+            disabled={busy || scanning}
+            placeholder="Tedarikçi firma adı"
+            onChange={(event) => {
+              setSupplier(event.target.value);
+              setWarn("");
+            }}
+            autoFocus
+          />
+          <span className="small">
+            {supplierName
+              ? "Bu tedarikçi zaten var. “" + supplierName + "” seçilecek."
+              : "Yeni tedarikçi stok girişiyle birlikte kaydedilir."}
+          </span>
+        </label>
+      )}
       <div className="actions">
         <button className="btn outline" disabled={busy} onClick={back}>
           Vazgeç
@@ -1059,6 +1121,7 @@ export function Unit({
   const out = quantity === 0;
   const shared = isSharedBarcode(m);
   const entries = log.filter((row) => row.code === m.code).reverse();
+  const lastReceipt = entries.find((row) => row.kind === "in");
   const [confirm, setConfirm] = useState(false);
   return (
     <div className="stack">
@@ -1109,6 +1172,11 @@ export function Unit({
           </button>
         )}
       </div>
+      {lastReceipt?.supplier && (
+        <div className="unitbar" style={{ overflowWrap: "anywhere" }}>
+          <span><Building2 /> Son giriş tedarikçisi · {lastReceipt.supplier}</span>
+        </div>
+      )}
       <details>
         <summary>Hareket geçmişi ({entries.length})</summary>
         <div className="timeline">
@@ -1119,6 +1187,7 @@ export function Unit({
               <span>
                 {x.brand} · {x.model}
                 {x.shelf ? " · " + x.shelf : ""}
+                {x.supplier ? " · Tedarikçi · " + x.supplier : ""}
                 {isSharedBarcode(x) ? " · Stok " + stockQuantity(x) + " adet" : ""}
               </span>
             </div>

@@ -738,6 +738,7 @@ export default function Warehouse({ publicAccess }: { publicAccess: boolean }) {
                     <div className="name">
                       <strong>{m.brand}</strong>
                       <span>{m.model}</span>
+                      {m.supplier && <span>Tedarikçi · {m.supplier}</span>}
                     </div>
                     <span className="code">{m.code}</span>
                     <span className="shelf">{m.shelf || "—"}</span>

@@ -117,9 +117,15 @@ export function groupsForShelf(groups: StockGroup[], shelf: string | null) {
 export function currentStock(log: Movement[]) {
   const units = new Map<string, Movement>();
   const products = new Map<string, StockGroup>();
+  const suppliers = new Map<string, string>();
   const labels = new Map<string, { productName: string; photoId: string }>();
   for (const m of log) {
     units.set(m.code, m);
+    if (m.kind === "in" && m.supplier) {
+      const name = tidy(m.supplier);
+      const key = fold(name);
+      if (key && !suppliers.has(key)) suppliers.set(key, name);
+    }
     if (m.productName != null || m.photoId != null) {
       const key = modelKey(m);
       const profile = labels.get(key);
@@ -161,6 +167,7 @@ export function currentStock(log: Movement[]) {
   return {
     units,
     products,
+    suppliers: [...suppliers].sort((a, b) => a[1].localeCompare(b[1], "tr")),
     list,
     total: list.reduce((sum, g) => sum + g.count, 0),
   };

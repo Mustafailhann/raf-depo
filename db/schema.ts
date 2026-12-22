@@ -10,6 +10,7 @@ export type MovementRow = {
   brand: string;
   model: string;
   shelf: string;
+  supplier: string | null;
   product_name: string | null;
   photo_id: string | null;
   quantity: number | null;

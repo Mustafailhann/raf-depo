@@ -113,6 +113,21 @@ test("Kategoriler yalnızca güncel cihazları ve kategoriye ait stok miktarın�
   assert.equal(groupsForShelf(stock.list, "KAMERA").length, 0);
 });
 
+test("Tedarikçiler giriş geçmişinden tekilleştirilir ve firmalar arasında karışmaz", () => {
+  const log = [
+    scan(1, "001", { supplier: "İleri Elektrik" }),
+    scan(2, "001", { supplier: "Örnek Ticaret", sharedBarcode: true, quantity: 2 }),
+    scan(3, "001", { kind: "out", quantity: 1 }),
+    scan(4, "002", { supplier: "  ileri   elektrik  " }),
+    scan(5, "003", { supplier: null }),
+    scan(6, "004", { supplier: "Bilişim", company: "logos" }),
+  ];
+  const stock = currentStock(companyMovements(log, "sekizde-sekiz"));
+  assert.deepEqual(stock.suppliers.map(([, name]) => name), ["İleri Elektrik", "Örnek Ticaret"]);
+  assert.equal(stock.total, 3);
+  assert.deepEqual(currentStock(companyMovements(log, "logos")).suppliers, [["BILIŞIM", "Bilişim"]]);
+  assert.equal(currentStock([scan(7, "005")]).suppliers.length, 0);
+});
 test("Oluşturulan barkodlar geçerli ve ayrı seri numaralarıdır", () => {
   const codes = Array.from({ length: 50 }, () => createBarcode());
   assert.equal(new Set(codes).size, codes.length);

@@ -64,6 +64,7 @@ const requestSchema = z.object({
   brand: label(80),
   model: label(120),
   shelf: z.string().transform(tidy).pipe(z.string().max(60)),
+  supplier: z.string().transform(tidy).pipe(z.string().max(120)).optional(),
 });
 export async function POST(req: Request) {
   const user = await getWarehouseSession();
@@ -166,6 +167,7 @@ export async function POST(req: Request) {
       version: version + 1,
       quantity: next.quantity,
       shared_barcode: next.sharedBarcode,
+      supplier: kind === "in" ? result.data.supplier || null : null,
       product_name: i === 0 ? productName ?? null : null,
       photo_id: i === 0 ? photoId : null,
       brand: old && kind !== "edit" ? old.brand : brand,

@@ -12,7 +12,9 @@ Stok listesinden **Sekizde Sekiz ürünleri** veya **Logos ürünleri** sekmesin
 4. Barkodu olmayan ürünler için **Barkod oluştur** düğmesini kullanın. Code 128 etiketini yazdırabilir veya indirebilirsiniz. İsterseniz **Kategori** menüsünden seçim yapın veya **Yeni kategori ekle** seçeneğiyle bir ad girin. Ürün kaydedildiğinde yeni kategori aynı firmanın **Tüm kategoriler** menüsünde görünür. Tekrar aynı ürünü kaydetmek için stok satırını açıp **Barkod ekle** düğmesini kullanın. Aynı modeli yeniden fotoğraflamanız gerekmez. Model detayında fotoğrafa dokunarak büyütebilirsiniz.
 5. Giriş ekranındaki **Barkod tara** seçeneği, kayıtlı bir ortak ürün barkodunu okutunca adedi 1 artırır. Yeni barkod için mevcut modeli seçebilir, fotoğraf çekebilir veya bilgileri elle yazabilirsiniz.
 
-**Seri tara** ile aynı modele ait en fazla 50 cihazı art arda okutabilirsiniz. Her kabul edilen kodda sayaç artar. Desteklenen cihazlarda ses ve titreşim de verilir. Ortak barkodu tekrar saymak için önce kadrajı boşaltın. **Geri al** son okumayı kaldırır. **Bitir** ürün belli olduğunda listedeki barkodları birlikte kaydeder. Yeni ürünlerde önce marka ve modeli tamamlayın, ardından **Stoğa ekle** ile kaydedin.
+**Tedarikçi** alanı isteğe bağlıdır. Ürün eklerken listeden bir firma seçebilir veya **Yeni tedarikçi ekle** ile adını yazabilirsiniz. Ad, o girişteki tüm barkodların hareketlerine kaydedilir. Önceki alımları barkodun hareket geçmişinden görebilirsiniz. Hızlı girişte ve seçim yapılmadan tamamlanan seri taramada tedarikçi boş kalır.
+
+**Seri tara** ile aynı modele ait en fazla 50 cihazı art arda okutabilirsiniz. Her kabul edilen kodda sayaç artar. Desteklenen cihazlarda ses ve titreşim de verilir. Ortak barkodu sabit tutmak tek adet sayar. Aynı barkodu yeniden saydırmak için kadrajı yaklaşık bir saniye boşaltıp tekrar gösterin. **Geri al** son okumayı kaldırır. **Bitir** ürün belli olduğunda listedeki barkodları birlikte kaydeder. Yeni ürünlerde önce marka ve modeli tamamlayın, ardından **Stoğa ekle** ile kaydedin.
 
 **Sorgula** cihazın mevcut durumunu gösterir. **Stok çıkışı** onay ister. Geri gelen cihaz aynı kodla yeniden stoğa alınabilir. Stokta bulunan bir cihazın kategorisi, markası veya modeli cihaz detayından düzeltilebilir.
 
@@ -32,7 +34,7 @@ Stok listesinden **Sekizde Sekiz ürünleri** veya **Logos ürünleri** sekmesin
 
 ## Yerel geliştirme
 
-Node.js 24 ve npm ile çalışır. Yeni bir Supabase projesine `supabase/migrations/20261218000000_raf.sql` dosyasını uygulayın. `NEXT_PUBLIC_SUPABASE_URL` ve `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` değerlerini yerel geliştirme ve Vercel ortamlarına ekleyin. Giriş için Supabase Auth'ta bir kullanıcı ve kullanıcının `app_metadata.raf_access` yetkisi gerekir.
+Node.js 24 ve npm ile çalışır. Supabase projesine `supabase/migrations/` dizinindeki uygulanmamış SQL dosyalarını tarih sırasıyla uygulayın. `NEXT_PUBLIC_SUPABASE_URL` ve `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` değerlerini yerel geliştirme ve Vercel ortamlarına ekleyin. Giriş için Supabase Auth'ta bir kullanıcı ve kullanıcının `app_metadata.raf_access` yetkisi gerekir.
 
 ```sh
 npm ci

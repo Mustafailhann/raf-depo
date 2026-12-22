@@ -164,7 +164,7 @@ export default function CameraPanel({
                 setHint(
                   list.length > 1
                     ? "Birden fazla kod görünüyor. Tek barkodu kadraja alın."
-                    : "Tek seferde bir barkod gösterin. Aynı kod için önce kadrajı boşaltın.",
+                    : "Aynı barkodu tekrar saymak için kadrajı bir saniye boşaltıp yeniden gösterin.",
                 );
               }
             }

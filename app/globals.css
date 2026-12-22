@@ -959,6 +959,10 @@ button.modelhero:hover {
 }
 .movements .name {
   display: block;
+  overflow-wrap: anywhere;
+}
+.movements .name > span {
+  display: block;
 }
 .name strong,
 .modelhero strong {

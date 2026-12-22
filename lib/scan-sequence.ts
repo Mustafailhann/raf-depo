@@ -1,13 +1,17 @@
-// Require two matching frames, then latch until a different code is confirmed
-// or the scanner has actually seen an empty frame for a sustained interval.
+// A stalled or backgrounded camera is not evidence of an empty view.
+const clearMs = 650;
 export function scanSequence() {
   let held = "",
     candidate = "",
+    previousFrame: number | undefined,
     clearedAt: number | undefined;
   return (codes: string[], now: number) => {
+    if (previousFrame !== undefined && now - previousFrame > 1500)
+      clearedAt = undefined;
+    previousFrame = now;
     if (!codes.length) {
       clearedAt ??= now;
-      if (now - clearedAt >= 650) held = "";
+      if (now - clearedAt >= clearMs) held = "";
       candidate = "";
       return;
     }
